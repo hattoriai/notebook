@@ -4,8 +4,19 @@ defmodule NotebookWeb.RegistrationController do
   alias NotebookWeb.UserAuth
 
   def create(conn, %{"user" => params} = all) do
-    invite = all["invite"]
+    if Notebook.OIDC.password_login_allowed?() do
+      register_with_password(conn, params, all["invite"])
+    else
+      conn
+      |> put_flash(
+        :error,
+        "Password registration is disabled. Please sign in with #{Notebook.OIDC.config().name}."
+      )
+      |> redirect(to: ~p"/users/log-in")
+    end
+  end
 
+  defp register_with_password(conn, params, invite) do
     case Invitations.register(params, invite) do
       {:ok, user} ->
         conn
@@ -19,8 +30,9 @@ defmodule NotebookWeb.RegistrationController do
 
       {:error, changeset} ->
         message =
-          changeset.errors
-          |> Enum.map_join(", ", fn {field, {reason, _}} -> "#{field} #{reason}" end)
+          Enum.map_join(changeset.errors, ", ", fn {field, {reason, _}} ->
+            "#{field} #{reason}"
+          end)
 
         conn
         |> put_flash(:error, message)
