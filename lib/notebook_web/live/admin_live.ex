@@ -7,8 +7,8 @@ defmodule NotebookWeb.AdminLive do
   """
   use NotebookWeb, :live_view
 
+  alias Notebook.{Accounts, Invitations, Publishing, Storage}
   alias Notebook.Accounts.Scope
-  alias Notebook.{Invitations, Publishing, Storage}
   alias Notebook.Storage.Usage
 
   @impl true
@@ -17,6 +17,7 @@ defmodule NotebookWeb.AdminLive do
       if connected?(socket) do
         Storage.subscribe()
         Notebook.OIDC.subscribe()
+        Accounts.subscribe_sign_in()
       end
 
       config = Storage.config()
@@ -69,7 +70,7 @@ defmodule NotebookWeb.AdminLive do
   defp assign_joining(socket) do
     oidc_config = Notebook.OIDC.config()
     oidc_changeset = Notebook.OIDC.change(oidc_config)
-    oidc_callback_url = url(~p"/users/oidc/callback")
+    oidc_callback_url = url(~p"/users/auth/oidc/callback")
 
     socket
     |> assign(mcp_oauth: Notebook.Agents.oauth?())
@@ -77,6 +78,8 @@ defmodule NotebookWeb.AdminLive do
       invite_only: Invitations.invite_only?(),
       invitations: Invitations.pending(),
       invite_url: socket.assigns[:invite_url],
+      password_login: Accounts.password_login?(),
+      password_login_forced: Accounts.password_login_forced?(),
       oidc_config: oidc_config,
       oidc_form: to_form(oidc_changeset, as: :oidc),
       oidc_enabled: Ecto.Changeset.get_field(oidc_changeset, :enabled),
@@ -214,6 +217,35 @@ defmodule NotebookWeb.AdminLive do
     end
   end
 
+  def handle_event("password_login", %{"password_login" => mode}, socket)
+      when mode in ["enabled", "disabled"] do
+    case Accounts.set_password_login(socket.assigns.current_scope, mode == "enabled") do
+      {:ok, true} ->
+        {:noreply,
+         socket
+         |> assign_joining()
+         |> put_flash(:info, "Email and password sign-in is enabled.")}
+
+      {:ok, false} ->
+        {:noreply,
+         socket
+         |> assign_joining()
+         |> put_flash(:info, "People sign in with Single Sign-On only now.")}
+
+      {:error, :would_lock_out} ->
+        {:noreply,
+         socket
+         |> assign_joining()
+         |> put_flash(
+           :error,
+           "Link your own account to an enabled Single Sign-On provider before turning off password sign-in."
+         )}
+
+      {:error, :forbidden} ->
+        {:noreply, put_flash(socket, :error, "Only the notebook's admins change its settings.")}
+    end
+  end
+
   def handle_event("oidc_validate", %{"oidc" => params}, socket) do
     changeset =
       socket.assigns.oidc_config
@@ -229,17 +261,11 @@ defmodule NotebookWeb.AdminLive do
 
   def handle_event("oidc_save", %{"oidc" => params}, socket) do
     case Notebook.OIDC.save(socket.assigns.current_scope, params) do
-      {:ok, config} ->
-        changeset = Notebook.OIDC.change(config)
-
+      {:ok, _config} ->
         {:noreply,
          socket
-         |> put_flash(:info, "Single sign-on settings saved.")
-         |> assign(
-           oidc_config: config,
-           oidc_form: to_form(changeset, as: :oidc),
-           oidc_enabled: config.enabled
-         )}
+         |> assign_joining()
+         |> put_flash(:info, "Single sign-on settings saved.")}
 
       {:error, changeset} ->
         {:noreply, assign(socket, oidc_form: to_form(changeset, as: :oidc))}
@@ -294,6 +320,10 @@ defmodule NotebookWeb.AdminLive do
   end
 
   def handle_info({:oidc, :saved}, socket) do
+    {:noreply, assign_joining(socket)}
+  end
+
+  def handle_info({:sign_in, :saved}, socket) do
     {:noreply, assign_joining(socket)}
   end
 
@@ -421,7 +451,7 @@ defmodule NotebookWeb.AdminLive do
             phx-submit="oidc_save"
           >
             <fieldset class="storage-kinds">
-              <legend>Sign-in method</legend>
+              <legend>OpenID Connect</legend>
               <label class={["storage-kind", not @oidc_enabled && "is-chosen"]}>
                 <input
                   type="radio"
@@ -429,9 +459,9 @@ defmodule NotebookWeb.AdminLive do
                   value="false"
                   checked={not @oidc_enabled}
                 />
-                <.icon name="hero-key" class="size-5" />
+                <.icon name="hero-no-symbol" class="size-5" />
                 <span>
-                  <strong>Passwords only</strong><small>People sign in with an email and password.</small>
+                  <strong>Off</strong><small>OpenID Connect is not offered on the sign-in page.</small>
                 </span>
               </label>
               <label class={["storage-kind", @oidc_enabled && "is-chosen"]}>
@@ -522,11 +552,6 @@ defmodule NotebookWeb.AdminLive do
                   type="checkbox"
                   label="Allow new accounts without an invitation link"
                 />
-                <.input
-                  field={@oidc_form[:password_login]}
-                  type="checkbox"
-                  label="Keep email and password sign-in alongside Single Sign-On"
-                />
               </div>
             </div>
 
@@ -538,6 +563,48 @@ defmodule NotebookWeb.AdminLive do
               {if @oidc_enabled, do: "Check and save", else: "Save"}
             </button>
           </.form>
+        </section>
+
+        <section :if={@live_action == :people} class="settings-wide" id="password-sign-in">
+          <h2>Password sign-in</h2>
+          <p>
+            Whether people may sign in and register with an email and password, or only through an
+            enabled Single Sign-On provider. Your own admin account must be linked to an enabled
+            provider before password sign-in can be turned off.
+          </p>
+
+          <form id="password-login-form" class="settings-form" phx-change="password_login">
+            <fieldset class="storage-kinds">
+              <legend>Email and password</legend>
+              <label class={["storage-kind", @password_login && "is-chosen"]}>
+                <input
+                  type="radio"
+                  name="password_login"
+                  value="enabled"
+                  checked={@password_login}
+                />
+                <.icon name="hero-key" class="size-5" />
+                <span>
+                  <strong>Allowed</strong><small>People may sign in with an email and password.</small>
+                </span>
+              </label>
+              <label class={["storage-kind", not @password_login && "is-chosen"]}>
+                <input
+                  type="radio"
+                  name="password_login"
+                  value="disabled"
+                  checked={not @password_login}
+                />
+                <.icon name="hero-lock-closed" class="size-5" />
+                <span>
+                  <strong>Single Sign-On only</strong><small>Password sign-in and registration are disabled.</small>
+                </span>
+              </label>
+            </fieldset>
+            <p :if={@password_login_forced} class="field-hint">
+              Password sign-in is currently forced on by <code>NOTEBOOK_FORCE_PASSWORD_LOGIN</code>.
+            </p>
+          </form>
         </section>
 
         <section :if={@live_action == :agents} class="settings-wide" id="connecting">

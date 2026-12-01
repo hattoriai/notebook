@@ -1,17 +1,20 @@
 defmodule Notebook.OIDC do
   @moduledoc """
-  OpenID Connect authentication for human users.
+  OpenID Connect authentication provider for human users.
 
   Supports any OIDC Discovery provider (Keycloak, Google, Okta, Authentik,
   Kanidm, Microsoft Entra ID, etc.) via `Assent.Strategy.OIDC`, `Req`, and
   native Erlang/OTP crypto (`Assent.JWTAdapter.AssentJWT`).
   """
+  @behaviour Notebook.Accounts.Provider
+
   import Ecto.Changeset, only: [apply_action: 2]
 
   alias Assent.HTTPAdapter.{HTTPRequest, HTTPResponse}
   alias Assent.JWTAdapter.AssentJWT
   alias Assent.Strategy.OIDC, as: AssentOIDC
-  alias Notebook.Accounts.Scope
+  alias Notebook.Accounts
+  alias Notebook.Accounts.{ExternalIdentity, ExternalPolicy, Scope}
   alias Notebook.OIDC.Config
   alias Notebook.Repo
   alias Notebook.Storage.Setting
@@ -26,23 +29,38 @@ defmodule Notebook.OIDC do
 
   defp broadcast(msg), do: Phoenix.PubSub.broadcast(Notebook.PubSub, @topic, msg)
 
+  @impl Notebook.Accounts.Provider
   @doc "The current OIDC configuration."
   def config do
     stored = stored()
-    secret = secret(stored)
+    secret = secret()
 
     %Config{
       enabled: value_bool(stored["enabled"], env_bool("NOTEBOOK_OIDC_ENABLED", false)),
-      name: stored["name"] || env("NOTEBOOK_OIDC_NAME", "Single Sign-On"),
-      issuer: stored["issuer"] || env("NOTEBOOK_OIDC_ISSUER", ""),
-      client_id: stored["client_id"] || env("NOTEBOOK_OIDC_CLIENT_ID", ""),
+      name: pick(stored, "name", "NOTEBOOK_OIDC_NAME", "Single Sign-On"),
+      issuer: pick(stored, "issuer", "NOTEBOOK_OIDC_ISSUER", ""),
+      client_id: pick(stored, "client_id", "NOTEBOOK_OIDC_CLIENT_ID", ""),
       client_secret: nil,
       secret?: is_binary(secret) and secret != "",
-      allowed_domains: stored["allowed_domains"] || env("NOTEBOOK_OIDC_ALLOWED_DOMAINS", ""),
+      allowed_domains: pick(stored, "allowed_domains", "NOTEBOOK_OIDC_ALLOWED_DOMAINS", ""),
       auto_register:
-        value_bool(stored["auto_register"], env_bool("NOTEBOOK_OIDC_AUTO_REGISTER", false)),
-      password_login:
-        value_bool(stored["password_login"], env_bool("NOTEBOOK_OIDC_PASSWORD_LOGIN", true))
+        value_bool(stored["auto_register"], env_bool("NOTEBOOK_OIDC_AUTO_REGISTER", false))
+    }
+  end
+
+  @impl Notebook.Accounts.Provider
+  @doc "Whether OpenID Connect sign-in is currently enabled."
+  def enabled?, do: config().enabled
+
+  @impl Notebook.Accounts.Provider
+  @doc "The account-resolution policy for OpenID Connect."
+  def policy do
+    cfg = config()
+
+    %ExternalPolicy{
+      allowed_domains: ExternalPolicy.parse_domains(cfg.allowed_domains),
+      auto_register: cfg.auto_register,
+      link_by_email: true
     }
   end
 
@@ -64,8 +82,7 @@ defmodule Notebook.OIDC do
   end
 
   defp save_for_admin(scope, attrs) do
-    stored = stored()
-    current_secret = secret(stored)
+    current_secret = secret()
     config = %{config() | client_secret: nil, secret?: current_secret != nil}
     changeset = Config.changeset(config, attrs)
 
@@ -73,6 +90,7 @@ defmodule Notebook.OIDC do
          :ok <- maybe_probe(new_config, changeset) do
       maybe_put_secret(attrs)
       persist_setting(scope, new_config)
+      Accounts.ensure_password_login_when_no_providers(scope.user.id)
       broadcast({:oidc, :saved})
       {:ok, config()}
     end
@@ -94,7 +112,6 @@ defmodule Notebook.OIDC do
       "client_id" => new_config.client_id,
       "allowed_domains" => new_config.allowed_domains,
       "auto_register" => new_config.auto_register,
-      "password_login" => new_config.password_login,
       "saved_by" => scope.user.id
     }
 
@@ -119,39 +136,15 @@ defmodule Notebook.OIDC do
 
   defp maybe_probe(_config, _changeset), do: :ok
 
-  @doc "Whether local email/password login is allowed."
-  def password_login_allowed? do
-    cfg = config()
-    not cfg.enabled or cfg.password_login
-  end
-
   @doc "Whether a given email matches the allowed domains."
   def domain_allowed?(email, allowed_domains \\ nil)
 
   def domain_allowed?(email, nil) do
-    domain_allowed?(email, config().allowed_domains)
+    ExternalPolicy.domain_allowed?(config().allowed_domains, email)
   end
 
-  def domain_allowed?(email, allowed_domains) when is_binary(email) do
-    case parse_domains(allowed_domains) do
-      [] ->
-        true
-
-      domains ->
-        [_user, domain] = String.split(email, "@", parts: 2)
-        domain = String.downcase(domain)
-        Enum.any?(domains, &(&1 == domain))
-    end
-  end
-
-  def domain_allowed?(_, _), do: false
-
-  defp parse_domains(nil), do: []
-
-  defp parse_domains(str) when is_binary(str) do
-    str
-    |> String.split(~r/[,\s]+/, trim: true)
-    |> Enum.map(&String.downcase/1)
+  def domain_allowed?(email, allowed_domains) do
+    ExternalPolicy.domain_allowed?(allowed_domains, email)
   end
 
   ## Protocol & Verification (via Assent)
@@ -198,6 +191,13 @@ defmodule Notebook.OIDC do
     end
   end
 
+  @impl Notebook.Accounts.Provider
+  @doc "Builds the authorization redirect URL for the configured OIDC provider."
+  def authorize_url(redirect_uri) when is_binary(redirect_uri) do
+    cfg = config()
+    authorize_url(cfg.issuer, cfg.client_id, redirect_uri)
+  end
+
   @doc """
   Builds the authorization redirect URL with PKCE, state, and nonce.
   """
@@ -213,28 +213,29 @@ defmodule Notebook.OIDC do
     end
   end
 
+  @impl Notebook.Accounts.Provider
   @doc """
   Completes the OIDC callback via Assent: validates CSRF state, exchanges the
   authorization code with PKCE, verifies the ID token signature & claims,
-  fetches UserInfo if email or name is missing, and returns normalized claims.
+  fetches UserInfo if email or name is missing, and returns an `ExternalIdentity`.
   """
   def callback(params, session_params, redirect_uri) do
     cfg = config()
 
     with true <- cfg.enabled || {:error, :oidc_disabled},
          secret when is_binary(secret) and secret != "" <-
-           secret(stored()) || {:error, :missing_client_secret},
+           secret() || {:error, :missing_client_secret},
          {:ok, metadata} <- discover(cfg.issuer),
          {:ok, %{user: claims}} <-
            run_callback(cfg, secret, metadata, params, session_params, redirect_uri) do
       {:ok,
-       %{
-         sub: to_string(claims["sub"]),
+       %ExternalIdentity{
+         provider: "oidc",
+         uid: to_string(claims["sub"]),
          issuer: to_string(claims["iss"] || metadata["issuer"]),
          email: claims["email"],
          email_verified: claims["email_verified"] in [true, "true", 1, "1"],
-         name: claims["name"] || claims["preferred_username"],
-         claims: claims
+         name: claims["name"] || claims["preferred_username"]
        }}
     end
   end
@@ -341,9 +342,16 @@ defmodule Notebook.OIDC do
     end
   end
 
-  defp secret(stored) do
-    Notebook.Secrets.get(@secret) || stored["client_secret"] || env("NOTEBOOK_OIDC_CLIENT_SECRET")
+  defp secret do
+    Notebook.Secrets.get(@secret) || env("NOTEBOOK_OIDC_CLIENT_SECRET")
   end
+
+  defp pick(stored, key, env_name, default) do
+    present(stored[key]) || env(env_name, default)
+  end
+
+  defp present(""), do: nil
+  defp present(val), do: val
 
   defp env(name, default \\ nil) do
     case System.get_env(name) do
@@ -356,14 +364,14 @@ defmodule Notebook.OIDC do
   defp env_bool(name, default) do
     case System.get_env(name) do
       nil -> default
-      val -> val in ~w(true 1 yes)
+      "" -> default
+      val -> String.downcase(val) in ~w(true 1 yes)
     end
   end
 
   defp value_bool(val, _default) when is_boolean(val), do: val
   defp value_bool(_val, default), do: default
 
-  defp describe_error({:error, reason}), do: describe_error(reason)
   defp describe_error(reason) when is_binary(reason), do: reason
   defp describe_error(reason) when is_exception(reason), do: Exception.message(reason)
   defp describe_error(reason), do: inspect(reason)

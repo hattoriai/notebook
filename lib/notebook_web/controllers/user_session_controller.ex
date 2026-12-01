@@ -2,16 +2,17 @@ defmodule NotebookWeb.UserSessionController do
   use NotebookWeb, :controller
 
   alias Notebook.Accounts
+  alias Notebook.Accounts.Providers
   alias NotebookWeb.UserAuth
 
   def create(conn, params) do
-    if Notebook.OIDC.password_login_allowed?() do
+    if Accounts.password_login?() do
       create(conn, params, "Welcome back!")
     else
       conn
       |> put_flash(
         :error,
-        "Password log-in is disabled. Please sign in with #{Notebook.OIDC.config().name}."
+        "Password log-in is disabled. Please sign in with #{Providers.primary_name()}."
       )
       |> redirect(to: ~p"/users/log-in")
     end

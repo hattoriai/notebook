@@ -1,16 +1,18 @@
 defmodule NotebookWeb.RegistrationController do
   use NotebookWeb, :controller
-  alias Notebook.Invitations
+
+  alias Notebook.{Accounts, Invitations}
+  alias Notebook.Accounts.Providers
   alias NotebookWeb.UserAuth
 
   def create(conn, %{"user" => params} = all) do
-    if Notebook.OIDC.password_login_allowed?() do
+    if Accounts.password_login?() do
       register_with_password(conn, params, all["invite"])
     else
       conn
       |> put_flash(
         :error,
-        "Password registration is disabled. Please sign in with #{Notebook.OIDC.config().name}."
+        "Password registration is disabled. Please sign in with #{Providers.primary_name()}."
       )
       |> redirect(to: ~p"/users/log-in")
     end

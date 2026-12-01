@@ -4,9 +4,23 @@ defmodule Notebook.Accounts do
   """
 
   import Ecto.Query, warn: false
-  alias Notebook.Repo
 
-  alias Notebook.Accounts.{User, UserIdentity, UserNotifier, UserToken}
+  alias Notebook.Accounts.{
+    ExternalIdentity,
+    ExternalPolicy,
+    Providers,
+    Scope,
+    User,
+    UserIdentity,
+    UserNotifier,
+    UserToken
+  }
+
+  alias Notebook.Repo
+  alias Notebook.Storage.Setting
+
+  @sign_in_setting "sign_in"
+  @sign_in_topic "sign_in"
 
   ## Database getters
 
@@ -319,70 +333,187 @@ defmodule Notebook.Accounts do
     :ok
   end
 
-  ## OpenID Connect
+  ## Sign-in policy & external authentication
+
+  @doc "Subscribe to notebook-wide sign-in setting changes."
+  def subscribe_sign_in, do: Phoenix.PubSub.subscribe(Notebook.PubSub, @sign_in_topic)
+
+  @doc "Whether `NOTEBOOK_FORCE_PASSWORD_LOGIN` emergency recovery override is active."
+  def password_login_forced?, do: env_bool("NOTEBOOK_FORCE_PASSWORD_LOGIN", false)
+
+  @doc """
+  Whether people may sign in and register with an email and password.
+
+  Always `true` when `NOTEBOOK_FORCE_PASSWORD_LOGIN=true` is set or when no
+  external identity provider is currently enabled.
+  """
+  def password_login? do
+    cond do
+      password_login_forced?() -> true
+      not Providers.any_enabled?() -> true
+      true -> stored_password_login()
+    end
+  end
+
+  @doc """
+  Enables or disables password sign-in across the notebook. Only an admin may.
+
+  Disabling password sign-in requires that the admin saving the change already
+  has a linked identity on an enabled external provider, preventing accidental
+  lockouts.
+  """
+  def set_password_login(%Scope{} = scope, enabled?) when is_boolean(enabled?) do
+    with true <- Scope.admin?(scope) || {:error, :forbidden},
+         :ok <- check_not_locking_out(scope, enabled?) do
+      persist_password_login(enabled?, scope.user.id)
+      {:ok, password_login?()}
+    end
+  end
+
+  @doc """
+  Re-enables stored password sign-in when all external providers have been
+  disabled, so turning a different provider on later does not unexpectedly
+  disable passwords.
+  """
+  def ensure_password_login_when_no_providers(user_id) do
+    if not Providers.any_enabled?() and not stored_password_login() do
+      persist_password_login(true, user_id)
+    end
+
+    :ok
+  end
+
+  defp check_not_locking_out(_scope, true), do: :ok
+
+  defp check_not_locking_out(%Scope{user: user}, false) do
+    has_enabled_identity? =
+      user
+      |> get_user_identities()
+      |> Enum.any?(&Providers.enabled?(&1.provider))
+
+    if has_enabled_identity?, do: :ok, else: {:error, :would_lock_out}
+  end
+
+  defp persist_password_login(enabled?, user_id) do
+    value = %{"password_login" => enabled?, "saved_by" => user_id}
+
+    Repo.insert!(%Setting{key: @sign_in_setting, value: value},
+      on_conflict: [set: [value: value, updated_at: DateTime.utc_now(:second)]],
+      conflict_target: :key
+    )
+
+    Phoenix.PubSub.broadcast(Notebook.PubSub, @sign_in_topic, {:sign_in, :saved})
+  end
+
+  defp stored_password_login do
+    case Repo.get(Setting, @sign_in_setting) do
+      %Setting{value: %{"password_login" => val}} when is_boolean(val) ->
+        val
+
+      _ ->
+        env_bool("NOTEBOOK_PASSWORD_LOGIN", true)
+    end
+  end
+
+  defp env_bool(name, default) do
+    case System.get_env(name) do
+      nil -> default
+      "" -> default
+      val -> String.downcase(val) in ~w(true 1 yes)
+    end
+  end
 
   @doc "The external identities linked to this user."
   def get_user_identities(%User{id: id}) do
     Repo.all(from i in UserIdentity, where: i.user_id == ^id, order_by: [desc: i.inserted_at])
   end
 
-  @doc "Finds a user by external identity provider, issuer, and subject id."
+  @doc "Finds a human user by external identity."
+  def get_user_by_identity(%ExternalIdentity{provider: provider, issuer: issuer, uid: uid}) do
+    get_user_by_identity(provider, issuer, uid)
+  end
+
+  @doc "Finds a human user by external identity provider, issuer (or nil), and subject id."
   def get_user_by_identity(provider, issuer, uid) do
-    from(i in UserIdentity,
-      join: u in assoc(i, :user),
-      where: i.provider == ^provider and i.issuer == ^issuer and i.uid == ^uid and not u.bot,
-      select: u
-    )
+    issuer_query(provider, issuer, uid)
+    |> join(:inner, [i], u in assoc(i, :user))
+    |> where([_i, u], not u.bot)
+    |> select([_i, u], u)
     |> Repo.one()
   end
 
+  defp issuer_query(provider, nil, uid) do
+    from(i in UserIdentity,
+      where: i.provider == ^provider and is_nil(i.issuer) and i.uid == ^uid
+    )
+  end
+
+  defp issuer_query(provider, issuer, uid) do
+    from(i in UserIdentity,
+      where: i.provider == ^provider and i.issuer == ^issuer and i.uid == ^uid
+    )
+  end
+
   @doc """
-  Resolves a user from verified OIDC claims:
-    1. If already linked by provider, issuer, and sub, returns the user.
-    2. If an existing human user has this email, links this identity and returns the user.
-    3. If new and allowed (auto_register or valid invitation), provisions the user,
-       sets admin if first person, links identity, and welcomes them to their spaces.
+  Resolves a human user from a verified `ExternalIdentity` and provider `ExternalPolicy`:
+
+    1. Validates email presence, verification, and `policy.allowed_domains`.
+    2. If already linked by `(provider, issuer, uid)`, updates stored email and returns the user.
+    3. If `policy.link_by_email` is `true` and an existing human user matches the email, links
+       the identity and returns the user.
+    4. Otherwise, if `policy.auto_register` or a valid invitation allows registration, provisions
+       the user via `User.external_registration_changeset/2`, links the identity, and welcomes
+       them to their spaces.
   """
-  def resolve_oidc_user(claims, opts \\ []) do
-    with {:ok, email} <- validate_oidc_email(claims) do
-      sub = to_string(claims[:sub] || claims["sub"])
-      issuer = to_string(claims[:issuer] || claims["issuer"])
-      find_or_provision_oidc_user(claims, issuer, sub, email, opts)
+  @spec resolve_external_user(ExternalIdentity.t(), ExternalPolicy.t(), keyword()) ::
+          {:ok, User.t()} | {:error, atom() | Ecto.Changeset.t()}
+  def resolve_external_user(
+        %ExternalIdentity{} = identity,
+        %ExternalPolicy{} = policy,
+        opts \\ []
+      ) do
+    with :ok <- validate_external_email(identity, policy) do
+      find_or_provision_external_user(identity, policy, opts)
     end
   end
 
-  defp validate_oidc_email(claims) do
-    email = claims[:email] || claims["email"]
-
-    email_verified =
-      claims[:email_verified] == true or claims["email_verified"] in [true, "true", 1, "1"]
-
+  defp validate_external_email(%ExternalIdentity{} = identity, %ExternalPolicy{} = policy) do
     cond do
-      not is_binary(email) or email == "" -> {:error, :missing_email}
-      not email_verified -> {:error, :unverified_email}
-      not Notebook.OIDC.domain_allowed?(email) -> {:error, :domain_not_allowed}
-      true -> {:ok, email}
+      not is_binary(identity.email) or identity.email == "" -> {:error, :missing_email}
+      not identity.email_verified -> {:error, :unverified_email}
+      not ExternalPolicy.domain_allowed?(policy, identity.email) -> {:error, :domain_not_allowed}
+      true -> :ok
     end
   end
 
-  defp find_or_provision_oidc_user(claims, issuer, sub, email, opts) do
+  defp find_or_provision_external_user(identity, policy, opts) do
     cond do
-      user = get_user_by_identity("oidc", issuer, sub) ->
-        update_oidc_identity_email(issuer, sub, email)
+      user = get_user_by_identity(identity) ->
+        update_identity_email(identity)
         {:ok, user}
 
-      user = find_human_by_email(email) ->
-        link_oidc_identity(user, issuer, sub, email)
+      policy.link_by_email ->
+        link_or_provision_by_email(identity, policy, opts)
 
       true ->
-        provision_oidc_user(claims, issuer, sub, email, opts)
+        provision_external_user(identity, policy, opts)
     end
   end
 
-  defp update_oidc_identity_email(issuer, sub, email) do
-    from(i in UserIdentity,
-      where: i.provider == "oidc" and i.issuer == ^issuer and i.uid == ^sub
-    )
+  defp link_or_provision_by_email(identity, policy, opts) do
+    case find_human_by_email(identity.email) do
+      %User{} = user -> link_external_identity(user, identity)
+      nil -> provision_external_user(identity, policy, opts)
+    end
+  end
+
+  defp update_identity_email(%ExternalIdentity{
+         provider: provider,
+         issuer: issuer,
+         uid: uid,
+         email: email
+       }) do
+    issuer_query(provider, issuer, uid)
     |> Repo.update_all(set: [email: email, updated_at: DateTime.utc_now(:second)])
   end
 
@@ -390,17 +521,15 @@ defmodule Notebook.Accounts do
     Repo.one(from u in User, where: u.email == ^String.downcase(email) and not u.bot)
   end
 
-  defp link_oidc_identity(user, issuer, sub, email) do
+  defp link_external_identity(user, %ExternalIdentity{} = identity) do
     Repo.transact(fn ->
-      Repo.insert!(%UserIdentity{
-        user_id: user.id,
-        provider: "oidc",
-        issuer: issuer,
-        uid: sub,
-        email: email
-      })
+      changeset =
+        %UserIdentity{user_id: user.id}
+        |> UserIdentity.changeset(Map.from_struct(identity))
 
-      {:ok, maybe_confirm_user(user)}
+      with {:ok, _linked} <- Repo.insert(changeset) do
+        {:ok, maybe_confirm_user(user)}
+      end
     end)
   end
 
@@ -410,47 +539,50 @@ defmodule Notebook.Accounts do
 
   defp maybe_confirm_user(user), do: user
 
-  defp provision_oidc_user(claims, issuer, sub, email, opts) do
+  defp provision_external_user(identity, policy, opts) do
     invite_token = opts[:invite]
-    auto_register? = Notebook.OIDC.config().auto_register
 
-    if auto_register? or Notebook.Invitations.open?(invite_token) do
-      insert_oidc_user(claims, issuer, sub, email, invite_token)
+    if policy.auto_register or Notebook.Invitations.open?(invite_token) do
+      insert_external_user(identity, invite_token)
     else
       {:error, :invite_only}
     end
   end
 
-  defp insert_oidc_user(claims, issuer, sub, email, invite_token) do
-    raw_name = claims[:name] || claims["name"] || hd(String.split(email, "@"))
-    name = raw_name |> String.trim() |> String.slice(0, 60)
-    name = if String.length(name) >= 2, do: name, else: "User"
+  defp insert_external_user(%ExternalIdentity{} = identity, invite_token) do
+    name = derive_external_name(identity.name, identity.email)
     now = DateTime.utc_now(:second)
 
     Repo.transact(fn ->
       admin? = not Repo.exists?(from u in User, where: not u.bot)
       handle = Notebook.Publishing.free_handle(name)
 
-      user =
-        Repo.insert!(%User{
-          name: name,
-          email: String.downcase(email),
-          handle: handle,
-          admin: admin?,
-          confirmed_at: now
-        })
+      user_changeset =
+        %User{admin: admin?, handle: handle, confirmed_at: now}
+        |> User.external_registration_changeset(%{name: name, email: identity.email})
 
-      Repo.insert!(%UserIdentity{
-        user_id: user.id,
-        provider: "oidc",
-        issuer: issuer,
-        uid: sub,
-        email: email
-      })
-
-      maybe_consume_invite(invite_token, user)
-      Notebook.Spaces.welcome(user)
+      with {:ok, user} <- Repo.insert(user_changeset),
+           {:ok, _linked} <- insert_user_identity(user, identity) do
+        maybe_consume_invite(invite_token, user)
+        Notebook.Spaces.welcome(user)
+      end
     end)
+  end
+
+  defp insert_user_identity(user, %ExternalIdentity{} = identity) do
+    %UserIdentity{user_id: user.id}
+    |> UserIdentity.changeset(Map.from_struct(identity))
+    |> Repo.insert()
+  end
+
+  defp derive_external_name(raw_name, email) do
+    fallback = hd(String.split(email, "@"))
+
+    candidate =
+      if is_binary(raw_name) and String.trim(raw_name) != "", do: raw_name, else: fallback
+
+    trimmed = candidate |> String.trim() |> String.slice(0, 60)
+    if String.length(trimmed) >= 2, do: trimmed, else: "User"
   end
 
   defp maybe_consume_invite(invite_token, user)

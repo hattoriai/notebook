@@ -1,22 +1,21 @@
 defmodule NotebookWeb.UserLive.Registration do
   use NotebookWeb, :live_view
-  alias Notebook.{Accounts, Invitations}
+  alias Notebook.{Accounts, Invitations, OIDC}
   alias Notebook.Accounts.User
 
   @impl true
   def mount(_params, _session, %{assigns: %{current_scope: %{user: user}}} = socket)
-      when not is_nil(user),
-      do: {:ok, redirect(socket, to: ~p"/")}
+      when not is_nil(user), do: {:ok, redirect(socket, to: ~p"/")}
 
   def mount(params, _session, socket) do
     invite = params["invite"]
-    oidc = Notebook.OIDC.config()
 
     {:ok,
      assign(socket,
        invite: invite,
        open: Invitations.open?(invite),
-       oidc: oidc,
+       password_login: Accounts.password_login?(),
+       oidc: OIDC.config(),
        form: to_form(Accounts.change_user_registration(%User{}, %{}, validate_unique: false))
      )}
   end
@@ -39,7 +38,7 @@ defmodule NotebookWeb.UserLive.Registration do
           </p>
           <.link
             id="sso-register-auto"
-            href={~p"/users/oidc"}
+            href={~p"/users/auth/oidc"}
             class="button button-primary w-full justify-center"
           >
             Join with {@oidc.name} <span aria-hidden="true">↗</span>
@@ -58,19 +57,21 @@ defmodule NotebookWeb.UserLive.Registration do
         <div :if={@oidc.enabled} class="mb-4">
           <.link
             id="sso-register"
-            href={if @invite, do: ~p"/users/oidc?#{[invite: @invite]}", else: ~p"/users/oidc"}
+            href={
+              if @invite, do: ~p"/users/auth/oidc?#{[invite: @invite]}", else: ~p"/users/auth/oidc"
+            }
             class="button button-primary w-full justify-center"
           >
             Join with {@oidc.name} <span aria-hidden="true">↗</span>
           </.link>
         </div>
 
-        <p :if={@oidc.enabled and @oidc.password_login} class="text-xs text-center my-4 opacity-60">
+        <p :if={@oidc.enabled and @password_login} class="text-xs text-center my-4 opacity-60">
           or create a password
         </p>
 
         <.form
-          :if={not @oidc.enabled or @oidc.password_login}
+          :if={@password_login}
           for={@form}
           id="registration_form"
           action={~p"/users/register"}

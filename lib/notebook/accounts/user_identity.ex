@@ -1,8 +1,12 @@
 defmodule Notebook.Accounts.UserIdentity do
   @moduledoc """
-  An external identity (OpenID Connect) linked to a person: its provider
-  (e.g. "oidc"), the provider's issuer URL, and the person's unique
-  subject identifier (`uid` / "sub").
+  An external identity linked to a person:
+
+    * `provider` - which configured provider the identity is from (`"oidc"`,
+      `"github"`), matching the route key in `Notebook.Accounts.Providers`
+    * `issuer` - the OIDC `iss` claim, or `nil` when the protocol has no issuer
+    * `uid` - the provider's stable, immutable subject identifier (OIDC `sub`
+      or numeric provider ID; never a mutable username or handle)
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -20,8 +24,9 @@ defmodule Notebook.Accounts.UserIdentity do
   @doc false
   def changeset(identity, attrs) do
     identity
-    |> cast(attrs, [:provider, :uid, :issuer, :email, :user_id])
-    |> validate_required([:provider, :uid, :issuer, :user_id])
+    |> cast(attrs, [:provider, :issuer, :uid, :email])
+    |> validate_required([:provider, :uid])
     |> unique_constraint([:provider, :issuer, :uid])
+    |> unique_constraint([:provider, :uid])
   end
 end

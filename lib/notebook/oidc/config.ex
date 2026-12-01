@@ -8,7 +8,6 @@ defmodule Notebook.OIDC.Config do
     * `client_secret`: OAuth client secret (redacted in forms)
     * `allowed_domains`: comma/space separated list of allowed email domains (e.g. "company.com")
     * `auto_register`: whether users from this IdP can join even if invite-only
-    * `password_login`: whether local password login is still allowed alongside OIDC
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -23,7 +22,6 @@ defmodule Notebook.OIDC.Config do
     field :secret?, :boolean, virtual: true, default: false
     field :allowed_domains, :string, default: ""
     field :auto_register, :boolean, default: false
-    field :password_login, :boolean, default: true
   end
 
   def changeset(config, attrs) do
@@ -35,8 +33,7 @@ defmodule Notebook.OIDC.Config do
       :client_id,
       :client_secret,
       :allowed_domains,
-      :auto_register,
-      :password_login
+      :auto_register
     ])
     |> update_change(:name, &trim/1)
     |> update_change(:issuer, &trim/1)

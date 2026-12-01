@@ -2,6 +2,8 @@ defmodule Notebook.Accounts.User do
   use Ecto.Schema
   import Ecto.Changeset
 
+  @type t :: %__MODULE__{}
+
   schema "users" do
     field :name, :string
     # The person's pages' paths when the notebook publishes by person
@@ -66,6 +68,20 @@ defmodule Notebook.Accounts.User do
     |> email_changeset(attrs, opts)
     |> password_changeset(attrs, opts)
     |> put_change(:confirmed_at, DateTime.utc_now(:second))
+  end
+
+  @doc """
+  A user changeset for registering via an external identity provider.
+
+  Programmatic fields (`:admin`, `:handle`, `:confirmed_at`) must be set on the
+  `%User{}` struct before calling this changeset.
+  """
+  def external_registration_changeset(user, attrs) do
+    user
+    |> cast(attrs, [:name, :email])
+    |> validate_required([:name])
+    |> validate_length(:name, min: 2, max: 60)
+    |> validate_email(validate_unique: true)
   end
 
   defp validate_email(changeset, opts) do

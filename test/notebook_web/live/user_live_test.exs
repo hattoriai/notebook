@@ -4,8 +4,9 @@ defmodule NotebookWeb.UserLiveTest do
   import Phoenix.LiveViewTest
   import Notebook.AccountsFixtures
 
+  alias Notebook.Accounts
   alias Notebook.Accounts.{Scope, UserIdentity}
-  alias Notebook.Invitations
+  alias Notebook.{Invitations, OIDC, Repo}
 
   setup do
     Req.Test.stub(Notebook.OIDC, fn conn ->
@@ -20,29 +21,27 @@ defmodule NotebookWeb.UserLiveTest do
     admin = user_fixture(%{name: "Admin User", admin: true})
     scope = Scope.for_user(admin)
 
-    # Save OIDC configuration for testing
     {:ok, _config} =
-      Notebook.OIDC.save(scope, %{
+      OIDC.save(scope, %{
         enabled: true,
         name: "Google Workspace",
         issuer: "https://accounts.google.com",
         client_id: "test-client-id",
         client_secret: "test-secret",
-        password_login: true,
         auto_register: true
       })
 
     on_exit(fn ->
-      Notebook.OIDC.save(scope, %{
+      OIDC.save(scope, %{
         enabled: false,
         name: "Single Sign-On",
         issuer: "",
         client_id: "",
         client_secret: "",
-        password_login: true,
         auto_register: false
       })
 
+      Accounts.set_password_login(scope, true)
       Invitations.set_invite_only(scope, false)
     end)
 
@@ -54,27 +53,51 @@ defmodule NotebookWeb.UserLiveTest do
       {:ok, view, html} = live(conn, ~p"/users/log-in")
 
       assert html =~ "Log in with Google Workspace"
-      assert has_element?(view, "#sso-login")
+      assert has_element?(view, "#sso-login[href='/users/auth/oidc']")
       assert has_element?(view, "#login_form_password")
     end
 
-    test "hides password form when password_login is disabled", %{conn: conn, scope: scope} do
+    test "hides password form when password_login is disabled", %{
+      conn: conn,
+      admin: admin,
+      scope: scope
+    } do
       {:ok, _} =
-        Notebook.OIDC.save(scope, %{
-          enabled: true,
-          name: "Google Workspace",
+        %UserIdentity{user_id: admin.id}
+        |> UserIdentity.changeset(%{
+          provider: "oidc",
           issuer: "https://accounts.google.com",
-          client_id: "test-client-id",
-          client_secret: "test-secret",
-          password_login: false,
-          auto_register: true
+          uid: "admin-google-sub",
+          email: admin.email
         })
+        |> Repo.insert()
+
+      {:ok, false} = Accounts.set_password_login(scope, false)
 
       {:ok, view, html} = live(conn, ~p"/users/log-in")
 
       assert html =~ "Log in with Google Workspace"
       assert has_element?(view, "#sso-login")
       refute has_element?(view, "#login_form_password")
+    end
+
+    test "hides sign-up link on invite-only notebook when OIDC is disabled even if auto_register was saved",
+         %{conn: conn, scope: scope} do
+      {:ok, true} = Invitations.set_invite_only(scope, true)
+
+      {:ok, _} =
+        OIDC.save(scope, %{
+          enabled: false,
+          name: "Google Workspace",
+          issuer: "https://accounts.google.com",
+          client_id: "test-client-id",
+          auto_register: true
+        })
+
+      {:ok, view, html} = live(conn, ~p"/users/log-in")
+
+      refute has_element?(view, "a[href='/users/register']")
+      assert html =~ "Ask an admin of this notebook for an invitation."
     end
   end
 
@@ -83,7 +106,7 @@ defmodule NotebookWeb.UserLiveTest do
       {:ok, view, html} = live(conn, ~p"/users/register")
 
       assert html =~ "Join with Google Workspace"
-      assert has_element?(view, "#sso-register")
+      assert has_element?(view, "#sso-register[href='/users/auth/oidc']")
     end
 
     test "renders SSO join button when invite-only but auto_register is true", %{
@@ -95,22 +118,21 @@ defmodule NotebookWeb.UserLiveTest do
       {:ok, view, html} = live(conn, ~p"/users/register")
 
       assert html =~ "People with an account on Google Workspace can join directly."
-      assert has_element?(view, "#sso-register-auto")
+      assert has_element?(view, "#sso-register-auto[href='/users/auth/oidc']")
     end
   end
 
   describe "UserLive.Settings" do
     test "displays linked SSO identities on profile page", %{conn: conn, admin: admin} do
       {:ok, _identity} =
-        %UserIdentity{}
+        %UserIdentity{user_id: admin.id}
         |> UserIdentity.changeset(%{
-          user_id: admin.id,
           provider: "oidc",
           issuer: "https://accounts.google.com",
           uid: "google-sub-12345",
           email: "admin@google.com"
         })
-        |> Notebook.Repo.insert()
+        |> Repo.insert()
 
       {:ok, view, html} = live(log_in_user(conn, admin), ~p"/account/settings/profile")
 

@@ -1,10 +1,20 @@
 defmodule Notebook.OIDCTest do
-  use Notebook.DataCase, async: true
+  use Notebook.DataCase, async: false
 
   alias Assent.Strategy.OIDC.InvalidIDTokenError
-  alias Notebook.Accounts.Scope
+  alias Notebook.Accounts
+
+  alias Notebook.Accounts.{
+    ExternalIdentity,
+    ExternalPolicy,
+    Scope,
+    User,
+    UserIdentity
+  }
+
   alias Notebook.OIDC
   alias Notebook.OIDC.Config
+  alias Notebook.Repo
 
   import Notebook.AccountsFixtures
 
@@ -18,7 +28,6 @@ defmodule Notebook.OIDCTest do
       cfg = %Config{}
       assert cfg.enabled == false
       assert cfg.name == "Single Sign-On"
-      assert cfg.password_login == true
       assert cfg.auto_register == false
     end
 
@@ -55,6 +64,32 @@ defmodule Notebook.OIDCTest do
         })
 
       assert changeset.valid?
+    end
+
+    test "empty saved strings fall back to environment variables", %{scope: scope} do
+      {:ok, _} =
+        OIDC.save(scope, %{
+          "enabled" => "false",
+          "name" => "",
+          "issuer" => "",
+          "client_id" => "",
+          "allowed_domains" => ""
+        })
+
+      System.put_env("NOTEBOOK_OIDC_ISSUER", "https://env.example.com")
+      System.put_env("NOTEBOOK_OIDC_CLIENT_ID", "env-client-id")
+      System.put_env("NOTEBOOK_OIDC_ALLOWED_DOMAINS", "env.org")
+
+      on_exit(fn ->
+        System.delete_env("NOTEBOOK_OIDC_ISSUER")
+        System.delete_env("NOTEBOOK_OIDC_CLIENT_ID")
+        System.delete_env("NOTEBOOK_OIDC_ALLOWED_DOMAINS")
+      end)
+
+      cfg = OIDC.config()
+      assert cfg.issuer == "https://env.example.com"
+      assert cfg.client_id == "env-client-id"
+      assert cfg.allowed_domains == "env.org"
     end
   end
 
@@ -184,18 +219,19 @@ defmodule Notebook.OIDCTest do
 
       stub_provider.(sign_jwt.(payload, %{}), [])
 
-      assert {:ok, result} =
+      assert {:ok, %ExternalIdentity{} = identity} =
                OIDC.callback(
                  %{"code" => "auth-code", "state" => "valid-state"},
                  session_params,
-                 "http://localhost:4000/users/oidc/callback"
+                 "http://localhost:4000/users/auth/oidc/callback"
                )
 
-      assert result.sub == "user-123"
-      assert result.issuer == "https://auth.example.com"
-      assert result.email == "alice@example.com"
-      assert result.email_verified == true
-      assert result.name == "Alice Cooper"
+      assert identity.provider == "oidc"
+      assert identity.uid == "user-123"
+      assert identity.issuer == "https://auth.example.com"
+      assert identity.email == "alice@example.com"
+      assert identity.email_verified == true
+      assert identity.name == "Alice Cooper"
     end
 
     test "fetches userinfo when email or name is missing from ID token", %{
@@ -224,17 +260,17 @@ defmodule Notebook.OIDCTest do
         }
       )
 
-      assert {:ok, result} =
+      assert {:ok, %ExternalIdentity{} = identity} =
                OIDC.callback(
                  %{"code" => "auth-code", "state" => "valid-state"},
                  session_params,
-                 "http://localhost:4000/users/oidc/callback"
+                 "http://localhost:4000/users/auth/oidc/callback"
                )
 
-      assert result.sub == "user-456"
-      assert result.email == "bob@example.com"
-      assert result.email_verified == true
-      assert result.name == "Bob Smith"
+      assert identity.uid == "user-456"
+      assert identity.email == "bob@example.com"
+      assert identity.email_verified == true
+      assert identity.name == "Bob Smith"
     end
 
     test "rejects expired token", %{
@@ -259,7 +295,7 @@ defmodule Notebook.OIDCTest do
                OIDC.callback(
                  %{"code" => "auth-code", "state" => "valid-state"},
                  session_params,
-                 "http://localhost:4000/users/oidc/callback"
+                 "http://localhost:4000/users/auth/oidc/callback"
                )
     end
 
@@ -285,7 +321,7 @@ defmodule Notebook.OIDCTest do
                OIDC.callback(
                  %{"code" => "auth-code", "state" => "valid-state"},
                  session_params,
-                 "http://localhost:4000/users/oidc/callback"
+                 "http://localhost:4000/users/auth/oidc/callback"
                )
     end
 
@@ -311,7 +347,7 @@ defmodule Notebook.OIDCTest do
                OIDC.callback(
                  %{"code" => "auth-code", "state" => "valid-state"},
                  session_params,
-                 "http://localhost:4000/users/oidc/callback"
+                 "http://localhost:4000/users/auth/oidc/callback"
                )
     end
 
@@ -349,7 +385,7 @@ defmodule Notebook.OIDCTest do
                OIDC.callback(
                  %{"code" => "auth-code", "state" => "valid-state"},
                  session_params,
-                 "http://localhost:4000/users/oidc/callback"
+                 "http://localhost:4000/users/auth/oidc/callback"
                )
     end
 
@@ -379,7 +415,7 @@ defmodule Notebook.OIDCTest do
                OIDC.callback(
                  %{"code" => "auth-code", "state" => "valid-state"},
                  session_params,
-                 "http://localhost:4000/users/oidc/callback"
+                 "http://localhost:4000/users/auth/oidc/callback"
                )
     end
 
@@ -429,21 +465,146 @@ defmodule Notebook.OIDCTest do
         discovery: %{"id_token_signing_alg_values_supported" => ["ES256"]}
       )
 
-      assert {:ok, result} =
+      assert {:ok, %ExternalIdentity{} = identity} =
                OIDC.callback(
                  %{"code" => "auth-code", "state" => "valid-state"},
                  session_params,
-                 "http://localhost:4000/users/oidc/callback"
+                 "http://localhost:4000/users/auth/oidc/callback"
                )
 
-      assert result.sub == "ec-user-1"
-      assert result.email == "alice@example.com"
+      assert identity.uid == "ec-user-1"
+      assert identity.email == "alice@example.com"
+    end
+  end
+
+  describe "external user resolution, schema constraints, and lockout safety" do
+    test "nullable issuer enforces uniqueness per (provider, uid) and resolves cleanly", %{
+      admin: admin
+    } do
+      assert {:ok, _} =
+               %UserIdentity{user_id: admin.id}
+               |> UserIdentity.changeset(%{
+                 provider: "github",
+                 issuer: nil,
+                 uid: "998877",
+                 email: "admin@example.com"
+               })
+               |> Repo.insert()
+
+      assert Accounts.get_user_by_identity("github", nil, "998877").id == admin.id
+
+      # Duplicate (provider, nil, uid) fails via changeset unique_constraint
+      assert {:error, changeset} =
+               %UserIdentity{user_id: admin.id}
+               |> UserIdentity.changeset(%{
+                 provider: "github",
+                 issuer: nil,
+                 uid: "998877",
+                 email: "other@example.com"
+               })
+               |> Repo.insert()
+
+      assert "has already been taken" in errors_on(changeset).provider
+    end
+
+    test "does not link existing user when link_by_email is false and returns changeset error" do
+      existing = user_fixture(%{email: "target@example.com", name: "Target User"})
+
+      identity = %ExternalIdentity{
+        provider: "github",
+        issuer: nil,
+        uid: "gh-attacker-1",
+        email: "target@example.com",
+        email_verified: true,
+        name: "Attacker"
+      }
+
+      policy = %ExternalPolicy{auto_register: true, link_by_email: false}
+
+      assert {:error, %Ecto.Changeset{} = changeset} =
+               Accounts.resolve_external_user(identity, policy)
+
+      assert "has already been taken" in errors_on(changeset).email
+      assert Accounts.get_user_identities(existing) == []
+    end
+
+    test "returns changeset error instead of crashing when email collides with a bot account" do
+      Repo.insert!(%User{
+        name: "Helper Bot",
+        email: "bot@example.com",
+        handle: "helper-bot",
+        bot: true,
+        confirmed_at: DateTime.utc_now(:second)
+      })
+
+      identity = %ExternalIdentity{
+        provider: "oidc",
+        issuer: "https://auth.example.com",
+        uid: "sub-bot-email",
+        email: "bot@example.com",
+        email_verified: true,
+        name: "Human Same Email"
+      }
+
+      policy = %ExternalPolicy{auto_register: true, link_by_email: true}
+
+      assert {:error, %Ecto.Changeset{} = changeset} =
+               Accounts.resolve_external_user(identity, policy)
+
+      assert "has already been taken" in errors_on(changeset).email
+    end
+
+    test "prevents lockout when disabling password_login and respects NOTEBOOK_FORCE_PASSWORD_LOGIN",
+         %{scope: scope, admin: admin} do
+      Req.Test.stub(Notebook.OIDC, fn conn ->
+        Req.Test.json(conn, %{
+          "issuer" => "https://auth.example.com",
+          "authorization_endpoint" => "https://auth.example.com/auth",
+          "token_endpoint" => "https://auth.example.com/token",
+          "jwks_uri" => "https://auth.example.com/jwks"
+        })
+      end)
+
+      # Cannot disable password login before OIDC is enabled and admin is linked
+      assert {:error, :would_lock_out} = Accounts.set_password_login(scope, false)
+      assert Accounts.password_login?() == true
+
+      # Enable OIDC, still blocked until admin links identity
+      {:ok, _} =
+        OIDC.save(scope, %{
+          "enabled" => "true",
+          "name" => "Okta",
+          "issuer" => "https://auth.example.com",
+          "client_id" => "client-1",
+          "client_secret" => "secret-1"
+        })
+
+      assert {:error, :would_lock_out} = Accounts.set_password_login(scope, false)
+
+      # Link admin's OIDC identity -> now disabling password login succeeds
+      {:ok, _} =
+        %UserIdentity{user_id: admin.id}
+        |> UserIdentity.changeset(%{
+          provider: "oidc",
+          issuer: "https://auth.example.com",
+          uid: "admin-sub",
+          email: admin.email
+        })
+        |> Repo.insert()
+
+      assert {:ok, false} = Accounts.set_password_login(scope, false)
+      assert Accounts.password_login?() == false
+
+      # Emergency recovery override forces password login back on
+      System.put_env("NOTEBOOK_FORCE_PASSWORD_LOGIN", "true")
+      on_exit(fn -> System.delete_env("NOTEBOOK_FORCE_PASSWORD_LOGIN") end)
+
+      assert Accounts.password_login?() == true
     end
   end
 
   describe "saving settings" do
     test "persists config and encrypts secret in Notebook.Secrets", %{scope: scope} do
-      # Mock the probe endpoint for discovery
       Req.Test.stub(Notebook.OIDC, fn conn ->
         Req.Test.json(conn, %{
           "issuer" => "https://auth.example.com",
@@ -460,8 +621,7 @@ defmodule Notebook.OIDCTest do
         "client_id" => "client-xyz",
         "client_secret" => "super-secret-token",
         "allowed_domains" => "example.com",
-        "auto_register" => "true",
-        "password_login" => "false"
+        "auto_register" => "true"
       }
 
       assert {:ok, config} = OIDC.save(scope, attrs)
@@ -471,7 +631,6 @@ defmodule Notebook.OIDCTest do
       assert config.client_id == "client-xyz"
       assert config.allowed_domains == "example.com"
       assert config.auto_register == true
-      assert config.password_login == false
       assert config.secret? == true
 
       # Secret is stored encrypted in Notebook.Secrets

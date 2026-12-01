@@ -150,8 +150,8 @@ defmodule NotebookWeb.Router do
     post "/users/register", RegistrationController, :create
     delete "/users/log-out", UserSessionController, :delete
 
-    get "/users/oidc", OIDCController, :request
-    get "/users/oidc/callback", OIDCController, :callback
+    get "/users/auth/:provider", ExternalAuthController, :request
+    get "/users/auth/:provider/callback", ExternalAuthController, :callback
   end
 
   # The emails sent in development (the notifications'), to read them.
