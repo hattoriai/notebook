@@ -101,7 +101,7 @@ For containerized deployments (e.g. Kamal, Docker Compose, Kubernetes), OIDC can
 - **Verified email linking**: When a user logs in with SSO for the first time, if their email is verified by the provider and matches an existing human user, the identity is linked automatically.
 - **Bot isolation**: Notebook's bot accounts (`bot == true`) are strictly isolated and cannot be authenticated or linked via OIDC.
 - **First-user admin**: If a new notebook is set up with OIDC before any accounts are registered, the first person to sign in via OIDC is automatically provisioned as the notebook administrator.
-- **Standard PKCE & JWKS**: Authentication uses PKCE with SHA-256 code challenge (`S256`), CSRF state validation, and cryptographic token verification via native Erlang/OTP `:public_key` against the provider's JWKS endpoint (supporting RSA `RS256/384/512`, ECDSA `ES256`, and Ed25519 `EdDSA`).
+- **Standard PKCE & JWKS**: Authentication uses [Assent](https://hex.pm/packages/assent) (`Assent.Strategy.OIDC`) with PKCE (`S256`), CSRF state and nonce validation, and cryptographic ID token verification via `Assent.JWTAdapter.AssentJWT` against the provider's JWKS endpoint (supporting RSA `RS256/384/512`, ECDSA `ES256/384/512`, and `EdDSA`).
 
 ## Secrets
 

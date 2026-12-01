@@ -1,6 +1,7 @@
 defmodule NotebookWeb.OIDCController do
   use NotebookWeb, :controller
 
+  alias Assent.Strategy.{CallbackCSRFError, CallbackError}
   alias Notebook.{Accounts, OIDC}
   alias NotebookWeb.UserAuth
 
@@ -8,26 +9,28 @@ defmodule NotebookWeb.OIDCController do
     config = OIDC.config()
 
     if config.enabled do
-      redirect_uri = url(~p"/users/oidc/callback")
-
-      case OIDC.authorize_url(config.issuer, config.client_id, redirect_uri) do
-        {:ok, %{url: url, state: state, nonce: nonce, code_verifier: verifier}} ->
-          conn
-          |> put_session(:oidc_state, state)
-          |> put_session(:oidc_nonce, nonce)
-          |> put_session(:oidc_code_verifier, verifier)
-          |> maybe_put_invite(params["invite"])
-          |> redirect(external: url)
-
-        {:error, reason} ->
-          conn
-          |> put_flash(:error, "Could not start sign-in: #{describe(reason)}")
-          |> redirect(to: ~p"/users/log-in")
-      end
+      start_oidc_request(conn, config, params["invite"])
     else
       conn
       |> put_flash(:error, "Single Sign-On is not enabled.")
       |> redirect(to: ~p"/users/log-in")
+    end
+  end
+
+  defp start_oidc_request(conn, config, invite) do
+    redirect_uri = url(~p"/users/oidc/callback")
+
+    case OIDC.authorize_url(config.issuer, config.client_id, redirect_uri) do
+      {:ok, %{url: url, session_params: session_params}} ->
+        conn
+        |> put_session(:oidc_session_params, session_params)
+        |> maybe_put_invite(invite)
+        |> redirect(external: url)
+
+      {:error, reason} ->
+        conn
+        |> put_flash(:error, "Could not start sign-in: #{describe(reason)}")
+        |> redirect(to: ~p"/users/log-in")
     end
   end
 
@@ -40,21 +43,17 @@ defmodule NotebookWeb.OIDCController do
     |> redirect(to: ~p"/users/log-in")
   end
 
-  def callback(conn, %{"code" => code, "state" => state}) do
-    session_state = get_session(conn, :oidc_state)
-    nonce = get_session(conn, :oidc_nonce)
-    code_verifier = get_session(conn, :oidc_code_verifier)
+  def callback(conn, %{"code" => _code, "state" => _state} = params) do
+    session_params = get_session(conn, :oidc_session_params)
     invite = get_session(conn, :oidc_invite)
     conn = clear_oidc_session(conn)
 
-    case verify_state(session_state, state) do
-      :ok ->
-        complete_login(conn, code, code_verifier, nonce, invite)
-
-      {:error, message} ->
-        conn
-        |> put_flash(:error, message)
-        |> redirect(to: ~p"/users/log-in")
+    if valid_session_params?(session_params) do
+      complete_login(conn, params, session_params, invite)
+    else
+      conn
+      |> put_flash(:error, "Sign-in session expired. Please try again.")
+      |> redirect(to: ~p"/users/log-in")
     end
   end
 
@@ -65,27 +64,27 @@ defmodule NotebookWeb.OIDCController do
     |> redirect(to: ~p"/users/log-in")
   end
 
-  defp verify_state(session_state, _state)
-       when not is_binary(session_state) or session_state == "" do
-    {:error, "Sign-in session expired. Please try again."}
-  end
+  defp valid_session_params?(%{state: state}) when is_binary(state) and state != "", do: true
+  defp valid_session_params?(_), do: false
 
-  defp verify_state(session_state, state) do
-    if Plug.Crypto.secure_compare(session_state, state) do
-      :ok
-    else
-      {:error, "Invalid sign-in state. Please try again."}
-    end
-  end
-
-  defp complete_login(conn, code, code_verifier, nonce, invite) do
+  defp complete_login(conn, params, session_params, invite) do
     redirect_uri = url(~p"/users/oidc/callback")
 
-    case OIDC.authenticate(code, code_verifier, nonce, redirect_uri) do
+    case OIDC.callback(params, session_params, redirect_uri) do
       {:ok, claims} ->
         claims
         |> Accounts.resolve_oidc_user(invite: invite)
         |> handle_user_resolution(conn)
+
+      {:error, %CallbackCSRFError{}} ->
+        conn
+        |> put_flash(:error, "Invalid sign-in state. Please try again.")
+        |> redirect(to: ~p"/users/log-in")
+
+      {:error, %CallbackError{message: message}} ->
+        conn
+        |> put_flash(:error, "Sign-in was not completed: #{message}")
+        |> redirect(to: ~p"/users/log-in")
 
       {:error, reason} ->
         conn
@@ -135,12 +134,11 @@ defmodule NotebookWeb.OIDCController do
 
   defp clear_oidc_session(conn) do
     conn
-    |> delete_session(:oidc_state)
-    |> delete_session(:oidc_nonce)
-    |> delete_session(:oidc_code_verifier)
+    |> delete_session(:oidc_session_params)
     |> delete_session(:oidc_invite)
   end
 
   defp describe(reason) when is_binary(reason), do: reason
+  defp describe(reason) when is_exception(reason), do: Exception.message(reason)
   defp describe(reason), do: inspect(reason)
 end

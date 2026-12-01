@@ -104,11 +104,11 @@ defmodule NotebookWeb.OIDCControllerTest do
       assert target =~ "code_challenge="
       assert target =~ "code_challenge_method=S256"
 
-      assert state = get_session(conn, :oidc_state)
+      assert %{state: state, nonce: nonce, code_verifier: verifier} =
+               get_session(conn, :oidc_session_params)
+
       assert is_binary(state) and state != ""
-      assert nonce = get_session(conn, :oidc_nonce)
       assert is_binary(nonce) and nonce != ""
-      assert verifier = get_session(conn, :oidc_code_verifier)
       assert is_binary(verifier) and verifier != ""
     end
 
@@ -127,7 +127,13 @@ defmodule NotebookWeb.OIDCControllerTest do
 
       conn =
         conn
-        |> init_test_session(%{oidc_state: "expected-state"})
+        |> init_test_session(%{
+          oidc_session_params: %{
+            state: "expected-state",
+            nonce: "expected-nonce",
+            code_verifier: "expected-verifier"
+          }
+        })
         |> get(~p"/users/oidc/callback?code=some-code&state=wrong-state")
 
       assert redirected_to(conn) == ~p"/users/log-in"
@@ -139,12 +145,12 @@ defmodule NotebookWeb.OIDCControllerTest do
 
       conn =
         conn
-        |> init_test_session(%{oidc_state: "my-state"})
+        |> init_test_session(%{oidc_session_params: %{state: "my-state"}})
         |> get(~p"/users/oidc/callback?error=access_denied&error_description=User+declined")
 
       assert redirected_to(conn) == ~p"/users/log-in"
       assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "User declined"
-      refute get_session(conn, :oidc_state)
+      refute get_session(conn, :oidc_session_params)
     end
 
     test "logs in existing user and links identity", %{
@@ -155,12 +161,14 @@ defmodule NotebookWeb.OIDCControllerTest do
     } do
       enable_oidc.(%{})
       existing = user_fixture(%{email: "matsu@example.com", name: "Matsu"})
+      now = System.system_time(:second)
 
       token_payload = %{
         "iss" => "https://auth.example.com",
         "sub" => "matsu-sub-123",
         "aud" => "client-123",
-        "exp" => System.system_time(:second) + 3600,
+        "exp" => now + 3600,
+        "iat" => now,
         "nonce" => "valid-nonce",
         "email" => "matsu@example.com",
         "email_verified" => true,
@@ -192,9 +200,11 @@ defmodule NotebookWeb.OIDCControllerTest do
       conn =
         conn
         |> init_test_session(%{
-          oidc_state: "valid-state",
-          oidc_nonce: "valid-nonce",
-          oidc_code_verifier: "my-verifier"
+          oidc_session_params: %{
+            state: "valid-state",
+            nonce: "valid-nonce",
+            code_verifier: "my-verifier"
+          }
         })
         |> get(~p"/users/oidc/callback?code=good-code&state=valid-state")
 
@@ -215,12 +225,14 @@ defmodule NotebookWeb.OIDCControllerTest do
       jwks: jwks
     } do
       enable_oidc.(%{})
+      now = System.system_time(:second)
 
       token_payload = %{
         "iss" => "https://auth.example.com",
         "sub" => "new-user-sub-456",
         "aud" => "client-123",
-        "exp" => System.system_time(:second) + 3600,
+        "exp" => now + 3600,
+        "iat" => now,
         "nonce" => "new-nonce",
         "email" => "newbie@example.com",
         "email_verified" => true,
@@ -252,9 +264,11 @@ defmodule NotebookWeb.OIDCControllerTest do
       conn =
         conn
         |> init_test_session(%{
-          oidc_state: "state-xyz",
-          oidc_nonce: "new-nonce",
-          oidc_code_verifier: "my-verifier"
+          oidc_session_params: %{
+            state: "state-xyz",
+            nonce: "new-nonce",
+            code_verifier: "my-verifier"
+          }
         })
         |> get(~p"/users/oidc/callback?code=good-code&state=state-xyz")
 
@@ -277,12 +291,14 @@ defmodule NotebookWeb.OIDCControllerTest do
       jwks: jwks
     } do
       enable_oidc.(%{})
+      now = System.system_time(:second)
 
       token_payload = %{
         "iss" => "https://auth.example.com",
         "sub" => "unverified-sub",
         "aud" => "client-123",
-        "exp" => System.system_time(:second) + 3600,
+        "exp" => now + 3600,
+        "iat" => now,
         "nonce" => "unverified-nonce",
         "email" => "unverified@example.com",
         "email_verified" => false,
@@ -304,15 +320,21 @@ defmodule NotebookWeb.OIDCControllerTest do
           Req.Test.json(conn, %{"keys" => jwks})
 
         %{request_path: "/oauth/token"} = conn ->
-          Req.Test.json(conn, %{"id_token" => id_token})
+          Req.Test.json(conn, %{
+            "access_token" => "access-token-3",
+            "id_token" => id_token,
+            "token_type" => "Bearer"
+          })
       end)
 
       conn =
         conn
         |> init_test_session(%{
-          oidc_state: "state-unverified",
-          oidc_nonce: "unverified-nonce",
-          oidc_code_verifier: "verifier"
+          oidc_session_params: %{
+            state: "state-unverified",
+            nonce: "unverified-nonce",
+            code_verifier: "verifier"
+          }
         })
         |> get(~p"/users/oidc/callback?code=c&state=state-unverified")
 
@@ -328,12 +350,14 @@ defmodule NotebookWeb.OIDCControllerTest do
       jwks: jwks
     } do
       enable_oidc.(%{"allowed_domains" => "corp.example.com"})
+      now = System.system_time(:second)
 
       token_payload = %{
         "iss" => "https://auth.example.com",
         "sub" => "sub-outsider",
         "aud" => "client-123",
-        "exp" => System.system_time(:second) + 3600,
+        "exp" => now + 3600,
+        "iat" => now,
         "nonce" => "nonce-outsider",
         "email" => "hacker@evil.com",
         "email_verified" => true,
@@ -355,15 +379,21 @@ defmodule NotebookWeb.OIDCControllerTest do
           Req.Test.json(conn, %{"keys" => jwks})
 
         %{request_path: "/oauth/token"} = conn ->
-          Req.Test.json(conn, %{"id_token" => id_token})
+          Req.Test.json(conn, %{
+            "access_token" => "access-token-4",
+            "id_token" => id_token,
+            "token_type" => "Bearer"
+          })
       end)
 
       conn =
         conn
         |> init_test_session(%{
-          oidc_state: "state-outsider",
-          oidc_nonce: "nonce-outsider",
-          oidc_code_verifier: "verifier"
+          oidc_session_params: %{
+            state: "state-outsider",
+            nonce: "nonce-outsider",
+            code_verifier: "verifier"
+          }
         })
         |> get(~p"/users/oidc/callback?code=c&state=state-outsider")
 
@@ -380,12 +410,14 @@ defmodule NotebookWeb.OIDCControllerTest do
     } do
       enable_oidc.(%{"auto_register" => "false"})
       {:ok, true} = Invitations.set_invite_only(scope, true)
+      now = System.system_time(:second)
 
       token_payload = %{
         "iss" => "https://auth.example.com",
         "sub" => "sub-invite-check",
         "aud" => "client-123",
-        "exp" => System.system_time(:second) + 3600,
+        "exp" => now + 3600,
+        "iat" => now,
         "nonce" => "nonce-invite",
         "email" => "guest@example.com",
         "email_verified" => true,
@@ -407,16 +439,22 @@ defmodule NotebookWeb.OIDCControllerTest do
           Req.Test.json(conn, %{"keys" => jwks})
 
         %{request_path: "/oauth/token"} = conn ->
-          Req.Test.json(conn, %{"id_token" => id_token})
+          Req.Test.json(conn, %{
+            "access_token" => "access-token-5",
+            "id_token" => id_token,
+            "token_type" => "Bearer"
+          })
       end)
 
       # 1. Uninvited user is rejected
       conn1 =
         conn
         |> init_test_session(%{
-          oidc_state: "state-1",
-          oidc_nonce: "nonce-invite",
-          oidc_code_verifier: "v1"
+          oidc_session_params: %{
+            state: "state-1",
+            nonce: "nonce-invite",
+            code_verifier: "v1"
+          }
         })
         |> get(~p"/users/oidc/callback?code=c&state=state-1")
 
@@ -429,9 +467,11 @@ defmodule NotebookWeb.OIDCControllerTest do
       conn2 =
         conn
         |> init_test_session(%{
-          oidc_state: "state-2",
-          oidc_nonce: "nonce-invite",
-          oidc_code_verifier: "v2",
+          oidc_session_params: %{
+            state: "state-2",
+            nonce: "nonce-invite",
+            code_verifier: "v2"
+          },
           oidc_invite: invite_token
         })
         |> get(~p"/users/oidc/callback?code=c&state=state-2")

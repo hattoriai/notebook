@@ -1,6 +1,7 @@
 defmodule Notebook.OIDCTest do
   use Notebook.DataCase, async: true
 
+  alias Assent.Strategy.OIDC.InvalidIDTokenError
   alias Notebook.Accounts.Scope
   alias Notebook.OIDC
   alias Notebook.OIDC.Config
@@ -72,8 +73,8 @@ defmodule Notebook.OIDCTest do
     end
   end
 
-  describe "ID token verification" do
-    setup do
+  describe "callback and ID token verification" do
+    setup %{scope: scope} do
       private_key = :public_key.generate_key({:rsa, 2048, 65_537})
       {:RSAPrivateKey, _, n_int, e_int, _, _, _, _, _, _, _} = private_key
 
@@ -103,10 +104,70 @@ defmodule Notebook.OIDCTest do
         signed_data <> "." <> sig
       end
 
-      %{private_key: private_key, jwks: jwks, sign_jwt: sign_jwt}
+      stub_provider = fn id_token, opts ->
+        discovery =
+          Map.merge(
+            %{
+              "issuer" => "https://auth.example.com",
+              "authorization_endpoint" => "https://auth.example.com/oauth/authorize",
+              "token_endpoint" => "https://auth.example.com/oauth/token",
+              "jwks_uri" => "https://auth.example.com/oauth/jwks"
+            },
+            Keyword.get(opts, :discovery, %{})
+          )
+
+        provider_jwks = Keyword.get(opts, :jwks, jwks)
+        userinfo = Keyword.get(opts, :userinfo)
+
+        Req.Test.stub(Notebook.OIDC, fn
+          %{request_path: "/.well-known/openid-configuration"} = conn ->
+            Req.Test.json(conn, discovery)
+
+          %{request_path: "/oauth/jwks"} = conn ->
+            Req.Test.json(conn, %{"keys" => provider_jwks})
+
+          %{request_path: "/oauth/token"} = conn ->
+            Req.Test.json(conn, %{
+              "access_token" => "access-token-1",
+              "id_token" => id_token,
+              "token_type" => "Bearer"
+            })
+
+          %{request_path: "/oauth/userinfo"} = conn when is_map(userinfo) ->
+            Req.Test.json(conn, userinfo)
+        end)
+      end
+
+      stub_provider.("", [])
+
+      {:ok, _} =
+        OIDC.save(scope, %{
+          "enabled" => "true",
+          "name" => "Example IdP",
+          "issuer" => "https://auth.example.com",
+          "client_id" => "my-client-id",
+          "client_secret" => "my-client-secret"
+        })
+
+      session_params = %{
+        state: "valid-state",
+        nonce: "test-nonce",
+        code_verifier: "my-verifier"
+      }
+
+      %{
+        jwks: jwks,
+        sign_jwt: sign_jwt,
+        stub_provider: stub_provider,
+        session_params: session_params
+      }
     end
 
-    test "verifies a valid token successfully", %{jwks: jwks, sign_jwt: sign_jwt} do
+    test "verifies a valid RS256 ID token successfully", %{
+      sign_jwt: sign_jwt,
+      stub_provider: stub_provider,
+      session_params: session_params
+    } do
       now = System.system_time(:second)
 
       payload = %{
@@ -121,45 +182,66 @@ defmodule Notebook.OIDCTest do
         "name" => "Alice Cooper"
       }
 
-      token = sign_jwt.(payload, %{})
+      stub_provider.(sign_jwt.(payload, %{}), [])
 
-      assert {:ok, claims} =
-               OIDC.verify_id_token(
-                 token,
-                 jwks,
-                 "https://auth.example.com",
-                 "my-client-id",
-                 "test-nonce"
+      assert {:ok, result} =
+               OIDC.callback(
+                 %{"code" => "auth-code", "state" => "valid-state"},
+                 session_params,
+                 "http://localhost:4000/users/oidc/callback"
                )
 
-      assert claims["sub"] == "user-123"
-      assert claims["email"] == "alice@example.com"
+      assert result.sub == "user-123"
+      assert result.issuer == "https://auth.example.com"
+      assert result.email == "alice@example.com"
+      assert result.email_verified == true
+      assert result.name == "Alice Cooper"
     end
 
-    test "accepts aud as a list containing client_id", %{jwks: jwks, sign_jwt: sign_jwt} do
+    test "fetches userinfo when email or name is missing from ID token", %{
+      sign_jwt: sign_jwt,
+      stub_provider: stub_provider,
+      session_params: session_params
+    } do
       now = System.system_time(:second)
 
       payload = %{
         "iss" => "https://auth.example.com",
-        "sub" => "user-123",
-        "aud" => ["other-client", "my-client-id"],
+        "sub" => "user-456",
+        "aud" => "my-client-id",
         "exp" => now + 3600,
+        "iat" => now,
         "nonce" => "test-nonce"
       }
 
-      token = sign_jwt.(payload, %{})
+      stub_provider.(sign_jwt.(payload, %{}),
+        discovery: %{"userinfo_endpoint" => "https://auth.example.com/oauth/userinfo"},
+        userinfo: %{
+          "sub" => "user-456",
+          "email" => "bob@example.com",
+          "email_verified" => true,
+          "name" => "Bob Smith"
+        }
+      )
 
-      assert {:ok, _} =
-               OIDC.verify_id_token(
-                 token,
-                 jwks,
-                 "https://auth.example.com",
-                 "my-client-id",
-                 "test-nonce"
+      assert {:ok, result} =
+               OIDC.callback(
+                 %{"code" => "auth-code", "state" => "valid-state"},
+                 session_params,
+                 "http://localhost:4000/users/oidc/callback"
                )
+
+      assert result.sub == "user-456"
+      assert result.email == "bob@example.com"
+      assert result.email_verified == true
+      assert result.name == "Bob Smith"
     end
 
-    test "rejects expired token", %{jwks: jwks, sign_jwt: sign_jwt} do
+    test "rejects expired token", %{
+      sign_jwt: sign_jwt,
+      stub_provider: stub_provider,
+      session_params: session_params
+    } do
       now = System.system_time(:second)
 
       payload = %{
@@ -167,22 +249,25 @@ defmodule Notebook.OIDCTest do
         "sub" => "user-123",
         "aud" => "my-client-id",
         "exp" => now - 120,
+        "iat" => now - 3720,
         "nonce" => "test-nonce"
       }
 
-      token = sign_jwt.(payload, %{})
+      stub_provider.(sign_jwt.(payload, %{}), [])
 
-      assert {:error, :invalid_token} =
-               OIDC.verify_id_token(
-                 token,
-                 jwks,
-                 "https://auth.example.com",
-                 "my-client-id",
-                 "test-nonce"
+      assert {:error, %InvalidIDTokenError{}} =
+               OIDC.callback(
+                 %{"code" => "auth-code", "state" => "valid-state"},
+                 session_params,
+                 "http://localhost:4000/users/oidc/callback"
                )
     end
 
-    test "rejects mismatched nonce", %{jwks: jwks, sign_jwt: sign_jwt} do
+    test "rejects mismatched nonce", %{
+      sign_jwt: sign_jwt,
+      stub_provider: stub_provider,
+      session_params: session_params
+    } do
       now = System.system_time(:second)
 
       payload = %{
@@ -190,22 +275,25 @@ defmodule Notebook.OIDCTest do
         "sub" => "user-123",
         "aud" => "my-client-id",
         "exp" => now + 3600,
+        "iat" => now,
         "nonce" => "wrong-nonce"
       }
 
-      token = sign_jwt.(payload, %{})
+      stub_provider.(sign_jwt.(payload, %{}), [])
 
-      assert {:error, :invalid_token} =
-               OIDC.verify_id_token(
-                 token,
-                 jwks,
-                 "https://auth.example.com",
-                 "my-client-id",
-                 "expected-nonce"
+      assert {:error, %InvalidIDTokenError{}} =
+               OIDC.callback(
+                 %{"code" => "auth-code", "state" => "valid-state"},
+                 session_params,
+                 "http://localhost:4000/users/oidc/callback"
                )
     end
 
-    test "rejects mismatched issuer", %{jwks: jwks, sign_jwt: sign_jwt} do
+    test "rejects mismatched issuer", %{
+      sign_jwt: sign_jwt,
+      stub_provider: stub_provider,
+      session_params: session_params
+    } do
       now = System.system_time(:second)
 
       payload = %{
@@ -213,22 +301,25 @@ defmodule Notebook.OIDCTest do
         "sub" => "user-123",
         "aud" => "my-client-id",
         "exp" => now + 3600,
+        "iat" => now,
         "nonce" => "test-nonce"
       }
 
-      token = sign_jwt.(payload, %{})
+      stub_provider.(sign_jwt.(payload, %{}), [])
 
-      assert {:error, :invalid_token} =
-               OIDC.verify_id_token(
-                 token,
-                 jwks,
-                 "https://auth.example.com",
-                 "my-client-id",
-                 "test-nonce"
+      assert {:error, %InvalidIDTokenError{}} =
+               OIDC.callback(
+                 %{"code" => "auth-code", "state" => "valid-state"},
+                 session_params,
+                 "http://localhost:4000/users/oidc/callback"
                )
     end
 
-    test "rejects token signed by untrusted key", %{sign_jwt: sign_jwt} do
+    test "rejects token signed by untrusted key", %{
+      sign_jwt: sign_jwt,
+      stub_provider: stub_provider,
+      session_params: session_params
+    } do
       now = System.system_time(:second)
 
       payload = %{
@@ -236,10 +327,10 @@ defmodule Notebook.OIDCTest do
         "sub" => "user-123",
         "aud" => "my-client-id",
         "exp" => now + 3600,
+        "iat" => now,
         "nonce" => "test-nonce"
       }
 
-      token = sign_jwt.(payload, %{})
       other_key = :public_key.generate_key({:rsa, 2048, 65_537})
       {:RSAPrivateKey, _, n_int, e_int, _, _, _, _, _, _, _} = other_key
 
@@ -252,21 +343,54 @@ defmodule Notebook.OIDCTest do
         }
       ]
 
-      assert {:error, :invalid_token} =
-               OIDC.verify_id_token(
-                 token,
-                 untrusted_jwks,
-                 "https://auth.example.com",
-                 "my-client-id",
-                 "test-nonce"
+      stub_provider.(sign_jwt.(payload, %{}), jwks: untrusted_jwks)
+
+      assert {:error, %InvalidIDTokenError{}} =
+               OIDC.callback(
+                 %{"code" => "auth-code", "state" => "valid-state"},
+                 session_params,
+                 "http://localhost:4000/users/oidc/callback"
                )
     end
 
-    test "verifies a valid ES256 ID token" do
+    test "rejects alg none tokens", %{
+      stub_provider: stub_provider,
+      session_params: session_params
+    } do
+      now = System.system_time(:second)
+      header = %{"alg" => "none", "typ" => "JWT"}
+
+      payload = %{
+        "iss" => "https://auth.example.com",
+        "sub" => "user-123",
+        "aud" => "my-client-id",
+        "exp" => now + 3600,
+        "iat" => now,
+        "nonce" => "test-nonce"
+      }
+
+      token =
+        Base.url_encode64(Jason.encode!(header), padding: false) <>
+          "." <> Base.url_encode64(Jason.encode!(payload), padding: false) <> "."
+
+      stub_provider.(token, [])
+
+      assert {:error, %InvalidIDTokenError{}} =
+               OIDC.callback(
+                 %{"code" => "auth-code", "state" => "valid-state"},
+                 session_params,
+                 "http://localhost:4000/users/oidc/callback"
+               )
+    end
+
+    test "verifies a valid ES256 ID token", %{
+      stub_provider: stub_provider,
+      session_params: session_params
+    } do
       priv = :public_key.generate_key({:namedCurve, :secp256r1})
       {:ECPrivateKey, _, _, _, <<4, x_bin::binary-size(32), y_bin::binary-size(32)>>, _} = priv
 
-      jwks = [
+      ec_jwks = [
         %{
           "kty" => "EC",
           "kid" => "ec-1",
@@ -284,8 +408,11 @@ defmodule Notebook.OIDCTest do
         "sub" => "ec-user-1",
         "aud" => "my-client-id",
         "exp" => now + 3600,
-        "nonce" => "ec-nonce",
-        "email" => "alice@example.com"
+        "iat" => now,
+        "nonce" => "test-nonce",
+        "email" => "alice@example.com",
+        "email_verified" => true,
+        "name" => "Alice EC"
       }
 
       header_b64 = Jason.encode!(header) |> Base.url_encode64(padding: false)
@@ -297,16 +424,20 @@ defmodule Notebook.OIDCTest do
       raw_sig = <<r::unsigned-big-integer-size(256), s::unsigned-big-integer-size(256)>>
       token = signed_data <> "." <> Base.url_encode64(raw_sig, padding: false)
 
-      assert {:ok, claims} =
-               OIDC.verify_id_token(
-                 token,
-                 jwks,
-                 "https://auth.example.com",
-                 "my-client-id",
-                 "ec-nonce"
+      stub_provider.(token,
+        jwks: ec_jwks,
+        discovery: %{"id_token_signing_alg_values_supported" => ["ES256"]}
+      )
+
+      assert {:ok, result} =
+               OIDC.callback(
+                 %{"code" => "auth-code", "state" => "valid-state"},
+                 session_params,
+                 "http://localhost:4000/users/oidc/callback"
                )
 
-      assert claims["sub"] == "ec-user-1"
+      assert result.sub == "ec-user-1"
+      assert result.email == "alice@example.com"
     end
   end
 
