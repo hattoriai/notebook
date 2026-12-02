@@ -111,6 +111,27 @@ defmodule Notebook.Invitations do
     end)
   end
 
+  @doc "Consumes an invitation token for a user."
+  def consume(token, %User{} = user) do
+    if invitation = usable(token) do
+      invitation
+      |> Ecto.Changeset.change(used_at: DateTime.utc_now(:second), used_by_id: user.id)
+      |> Repo.update!()
+    end
+  end
+
+  @doc "The valid invitation for this token, or nil."
+  def usable(token) when is_binary(token) and token != "" do
+    now = DateTime.utc_now(:second)
+
+    Repo.one(
+      from i in Invitation,
+        where: i.token_hash == ^hash(token) and is_nil(i.used_at) and i.expires_at > ^now
+    )
+  end
+
+  def usable(_token), do: nil
+
   defp register_invited(invitation, attrs) do
     with {:ok, user} <- Accounts.register_user(attrs) do
       invitation
@@ -120,17 +141,6 @@ defmodule Notebook.Invitations do
       {:ok, user}
     end
   end
-
-  defp usable(token) when is_binary(token) and token != "" do
-    now = DateTime.utc_now(:second)
-
-    Repo.one(
-      from i in Invitation,
-        where: i.token_hash == ^hash(token) and is_nil(i.used_at) and i.expires_at > ^now
-    )
-  end
-
-  defp usable(_token), do: nil
 
   defp hash(token), do: :crypto.hash(:sha256, token)
 end

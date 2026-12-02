@@ -7,14 +7,19 @@ defmodule NotebookWeb.AdminLive do
   """
   use NotebookWeb, :live_view
 
+  alias Notebook.{Accounts, Invitations, Publishing, Storage}
   alias Notebook.Accounts.Scope
-  alias Notebook.{Invitations, Publishing, Storage}
   alias Notebook.Storage.Usage
 
   @impl true
   def mount(_params, _session, socket) do
     if Scope.admin?(socket.assigns.current_scope) do
-      if connected?(socket), do: Storage.subscribe()
+      if connected?(socket) do
+        Storage.subscribe()
+        Notebook.OIDC.subscribe()
+        Accounts.subscribe_sign_in()
+      end
+
       config = Storage.config()
 
       {:ok,
@@ -63,12 +68,22 @@ defmodule NotebookWeb.AdminLive do
   end
 
   defp assign_joining(socket) do
+    oidc_config = Notebook.OIDC.config()
+    oidc_changeset = Notebook.OIDC.change(oidc_config)
+    oidc_callback_url = url(~p"/users/auth/oidc/callback")
+
     socket
     |> assign(mcp_oauth: Notebook.Agents.oauth?())
     |> assign(
       invite_only: Invitations.invite_only?(),
       invitations: Invitations.pending(),
-      invite_url: socket.assigns[:invite_url]
+      invite_url: socket.assigns[:invite_url],
+      password_login: Accounts.password_login?(),
+      password_login_forced: Accounts.password_login_forced?(),
+      oidc_config: oidc_config,
+      oidc_form: to_form(oidc_changeset, as: :oidc),
+      oidc_enabled: Ecto.Changeset.get_field(oidc_changeset, :enabled),
+      oidc_callback_url: oidc_callback_url
     )
   end
 
@@ -202,6 +217,61 @@ defmodule NotebookWeb.AdminLive do
     end
   end
 
+  def handle_event("password_login", %{"password_login" => mode}, socket)
+      when mode in ["enabled", "disabled"] do
+    case Accounts.set_password_login(socket.assigns.current_scope, mode == "enabled") do
+      {:ok, true} ->
+        {:noreply,
+         socket
+         |> assign_joining()
+         |> put_flash(:info, "Email and password sign-in is enabled.")}
+
+      {:ok, false} ->
+        {:noreply,
+         socket
+         |> assign_joining()
+         |> put_flash(:info, "People sign in with Single Sign-On only now.")}
+
+      {:error, :would_lock_out} ->
+        {:noreply,
+         socket
+         |> assign_joining()
+         |> put_flash(
+           :error,
+           "Link your own account to an enabled Single Sign-On provider before turning off password sign-in."
+         )}
+
+      {:error, :forbidden} ->
+        {:noreply, put_flash(socket, :error, "Only the notebook's admins change its settings.")}
+    end
+  end
+
+  def handle_event("oidc_validate", %{"oidc" => params}, socket) do
+    changeset =
+      socket.assigns.oidc_config
+      |> Notebook.OIDC.change(params)
+      |> Map.put(:action, :validate)
+
+    {:noreply,
+     assign(socket,
+       oidc_form: to_form(changeset, as: :oidc),
+       oidc_enabled: Ecto.Changeset.get_field(changeset, :enabled)
+     )}
+  end
+
+  def handle_event("oidc_save", %{"oidc" => params}, socket) do
+    case Notebook.OIDC.save(socket.assigns.current_scope, params) do
+      {:ok, _config} ->
+        {:noreply,
+         socket
+         |> assign_joining()
+         |> put_flash(:info, "Single sign-on settings saved.")}
+
+      {:error, changeset} ->
+        {:noreply, assign(socket, oidc_form: to_form(changeset, as: :oidc))}
+    end
+  end
+
   def handle_event("transfer", %{"action" => action}, socket) when action in ["copy", "remove"] do
     case Storage.start_transfer(socket.assigns.current_scope, action) do
       {:ok, transfer} -> {:noreply, assign(socket, transfer: transfer, samples: [])}
@@ -247,6 +317,14 @@ defmodule NotebookWeb.AdminLive do
   def handle_info({:storage, :saved}, socket) do
     config = Storage.config()
     {:noreply, socket |> assign(config: config) |> assign_other()}
+  end
+
+  def handle_info({:oidc, :saved}, socket) do
+    {:noreply, assign_joining(socket)}
+  end
+
+  def handle_info({:sign_in, :saved}, socket) do
+    {:noreply, assign_joining(socket)}
   end
 
   # The bytes done, at most a minute back: how fast they go now.
@@ -356,6 +434,177 @@ defmodule NotebookWeb.AdminLive do
               </li>
             </ul>
           </div>
+        </section>
+
+        <section :if={@live_action == :people} class="settings-wide" id="oidc">
+          <h2>Single sign-on (OpenID Connect)</h2>
+          <p>
+            Let people sign in with your team's identity provider: Google Workspace, Okta,
+            Keycloak, Microsoft Entra ID, Authentik, or any service supporting OpenID Connect Discovery.
+          </p>
+
+          <.form
+            for={@oidc_form}
+            id="oidc-form"
+            class="settings-form"
+            phx-change="oidc_validate"
+            phx-submit="oidc_save"
+          >
+            <fieldset class="storage-kinds">
+              <legend>OpenID Connect</legend>
+              <label class={["storage-kind", not @oidc_enabled && "is-chosen"]}>
+                <input
+                  type="radio"
+                  name={@oidc_form[:enabled].name}
+                  value="false"
+                  checked={not @oidc_enabled}
+                />
+                <.icon name="hero-no-symbol" class="size-5" />
+                <span>
+                  <strong>Off</strong><small>OpenID Connect is not offered on the sign-in page.</small>
+                </span>
+              </label>
+              <label class={["storage-kind", @oidc_enabled && "is-chosen"]}>
+                <input
+                  type="radio"
+                  name={@oidc_form[:enabled].name}
+                  value="true"
+                  checked={@oidc_enabled}
+                />
+                <.icon name="hero-shield-check" class="size-5" />
+                <span>
+                  <strong>OpenID Connect</strong><small>Sign in with your organization's provider.</small>
+                </span>
+              </label>
+            </fieldset>
+
+            <div :if={@oidc_enabled} class="storage-bucket">
+              <div class="storage-pair">
+                <.input
+                  field={@oidc_form[:name]}
+                  type="text"
+                  label="Provider name"
+                  placeholder="Single Sign-On (e.g. Google, Okta)"
+                />
+                <.input
+                  field={@oidc_form[:issuer]}
+                  type="url"
+                  label="Issuer URL (Discovery)"
+                  placeholder="https://accounts.google.com"
+                  autocomplete="off"
+                />
+              </div>
+
+              <div class="storage-pair">
+                <.input
+                  field={@oidc_form[:client_id]}
+                  type="text"
+                  label="Client ID"
+                  autocomplete="off"
+                />
+                <.input
+                  field={@oidc_form[:client_secret]}
+                  type="password"
+                  label="Client Secret"
+                  value=""
+                  placeholder={
+                    if @oidc_config.secret?, do: "Kept. Type a new one to change it", else: ""
+                  }
+                  autocomplete="new-password"
+                />
+              </div>
+
+              <div>
+                <label class="label mb-1">Callback URL (Redirect URI)</label>
+                <div class="share-url">
+                  <input
+                    data-1p-ignore
+                    id="oidc-callback-url"
+                    type="text"
+                    value={@oidc_callback_url}
+                    readonly
+                    aria-label="The Callback URL"
+                  />
+                  <.copy_button
+                    id="copy-oidc-callback"
+                    text={@oidc_callback_url}
+                    what="Callback URL"
+                    class="button"
+                  >
+                    Copy
+                  </.copy_button>
+                </div>
+                <p class="field-hint">
+                  Register this address in your identity provider's client settings.
+                </p>
+              </div>
+
+              <.input
+                field={@oidc_form[:allowed_domains]}
+                type="text"
+                label="Allowed email domains"
+                placeholder="example.com, mycompany.org (leave blank to allow any domain)"
+              />
+
+              <div class="storage-serve">
+                <.input
+                  field={@oidc_form[:auto_register]}
+                  type="checkbox"
+                  label="Allow new accounts without an invitation link"
+                />
+              </div>
+            </div>
+
+            <button
+              class="button button-primary"
+              type="submit"
+              phx-disable-with="Checking provider…"
+            >
+              {if @oidc_enabled, do: "Check and save", else: "Save"}
+            </button>
+          </.form>
+        </section>
+
+        <section :if={@live_action == :people} class="settings-wide" id="password-sign-in">
+          <h2>Password sign-in</h2>
+          <p>
+            Whether people may sign in and register with an email and password, or only through an
+            enabled Single Sign-On provider. Your own admin account must be linked to an enabled
+            provider before password sign-in can be turned off.
+          </p>
+
+          <form id="password-login-form" class="settings-form" phx-change="password_login">
+            <fieldset class="storage-kinds">
+              <legend>Email and password</legend>
+              <label class={["storage-kind", @password_login && "is-chosen"]}>
+                <input
+                  type="radio"
+                  name="password_login"
+                  value="enabled"
+                  checked={@password_login}
+                />
+                <.icon name="hero-key" class="size-5" />
+                <span>
+                  <strong>Allowed</strong><small>People may sign in with an email and password.</small>
+                </span>
+              </label>
+              <label class={["storage-kind", not @password_login && "is-chosen"]}>
+                <input
+                  type="radio"
+                  name="password_login"
+                  value="disabled"
+                  checked={not @password_login}
+                />
+                <.icon name="hero-lock-closed" class="size-5" />
+                <span>
+                  <strong>Single Sign-On only</strong><small>Password sign-in and registration are disabled.</small>
+                </span>
+              </label>
+            </fieldset>
+            <p :if={@password_login_forced} class="field-hint">
+              Password sign-in is currently forced on by <code>NOTEBOOK_FORCE_PASSWORD_LOGIN</code>.
+            </p>
+          </form>
         </section>
 
         <section :if={@live_action == :agents} class="settings-wide" id="connecting">

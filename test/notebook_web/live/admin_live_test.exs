@@ -6,8 +6,8 @@ defmodule NotebookWeb.AdminLiveTest do
   import Phoenix.LiveViewTest
   import Notebook.AccountsFixtures
 
-  alias Notebook.Accounts.Scope
-  alias Notebook.{FakeS3, Storage}
+  alias Notebook.Accounts.{Scope, UserIdentity}
+  alias Notebook.{FakeS3, Repo, Storage}
 
   setup do
     on_exit(fn ->
@@ -127,5 +127,76 @@ defmodule NotebookWeb.AdminLiveTest do
     assert response.status == 200
     assert response.resp_body == "Fold the steel twelve times."
     assert get(build_conn(), "/uploads/kotoba/" <> key).status == 404
+  end
+
+  test "an admin configures OpenID Connect and password sign-in on people settings", %{
+    conn: conn,
+    admin: admin
+  } do
+    Req.Test.stub(Notebook.OIDC, fn conn ->
+      Req.Test.json(conn, %{
+        "issuer" => "https://auth.example.com",
+        "authorization_endpoint" => "https://auth.example.com/oauth/authorize",
+        "token_endpoint" => "https://auth.example.com/oauth/token",
+        "jwks_uri" => "https://auth.example.com/oauth/jwks"
+      })
+    end)
+
+    {:ok, view, html} = live(log_in_user(conn, admin), ~p"/notebook/settings/people")
+    assert html =~ "Single sign-on (OpenID Connect)"
+    assert has_element?(view, "#oidc")
+    assert has_element?(view, "#password-sign-in")
+    refute has_element?(view, "#oidc_issuer")
+
+    # Toggle to OpenID Connect
+    view |> form("#oidc-form", oidc: %{enabled: "true"}) |> render_change()
+    assert has_element?(view, "#oidc_issuer")
+    assert has_element?(view, "#oidc_client_id")
+    assert has_element?(view, "#oidc-callback-url[value$='/users/auth/oidc/callback']")
+
+    # Save OIDC configuration
+    view
+    |> form("#oidc-form",
+      oidc: %{
+        enabled: "true",
+        name: "Google Workspace",
+        issuer: "https://auth.example.com",
+        client_id: "google-client-id",
+        client_secret: "google-secret",
+        allowed_domains: "company.com",
+        auto_register: "true"
+      }
+    )
+    |> render_submit()
+
+    assert Notebook.OIDC.config().enabled == true
+    assert Notebook.OIDC.config().name == "Google Workspace"
+    assert Notebook.OIDC.config().allowed_domains == "company.com"
+
+    # Disabling password login is blocked before admin links their own SSO identity
+    html =
+      view
+      |> form("#password-login-form", %{password_login: "disabled"})
+      |> render_change()
+
+    assert html =~ "Link your own account"
+    assert Notebook.Accounts.password_login?() == true
+
+    # Once admin links an OIDC identity, disabling password login succeeds
+    {:ok, _} =
+      %UserIdentity{user_id: admin.id}
+      |> UserIdentity.changeset(%{
+        provider: "oidc",
+        issuer: "https://auth.example.com",
+        uid: "admin-sub-1",
+        email: admin.email
+      })
+      |> Repo.insert()
+
+    view
+    |> form("#password-login-form", %{password_login: "disabled"})
+    |> render_change()
+
+    assert Notebook.Accounts.password_login?() == false
   end
 end

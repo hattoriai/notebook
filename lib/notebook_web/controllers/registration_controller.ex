@@ -1,11 +1,24 @@
 defmodule NotebookWeb.RegistrationController do
   use NotebookWeb, :controller
-  alias Notebook.Invitations
+
+  alias Notebook.{Accounts, Invitations}
+  alias Notebook.Accounts.Providers
   alias NotebookWeb.UserAuth
 
   def create(conn, %{"user" => params} = all) do
-    invite = all["invite"]
+    if Accounts.password_login?() do
+      register_with_password(conn, params, all["invite"])
+    else
+      conn
+      |> put_flash(
+        :error,
+        "Password registration is disabled. Please sign in with #{Providers.primary_name()}."
+      )
+      |> redirect(to: ~p"/users/log-in")
+    end
+  end
 
+  defp register_with_password(conn, params, invite) do
     case Invitations.register(params, invite) do
       {:ok, user} ->
         conn
@@ -19,8 +32,9 @@ defmodule NotebookWeb.RegistrationController do
 
       {:error, changeset} ->
         message =
-          changeset.errors
-          |> Enum.map_join(", ", fn {field, {reason, _}} -> "#{field} #{reason}" end)
+          Enum.map_join(changeset.errors, ", ", fn {field, {reason, _}} ->
+            "#{field} #{reason}"
+          end)
 
         conn
         |> put_flash(:error, message)

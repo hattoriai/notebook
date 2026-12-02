@@ -62,6 +62,50 @@ Files keep their addresses (`/uploads/kotoba/…`) wherever they are, so pages n
 
 The page also shows this server's disk: what the files, the database and everything else take, and what is free.
 
+## Single Sign-On (OpenID Connect)
+
+Notebook supports OpenID Connect (OIDC) authentication for human users with any standard identity provider (Google Workspace, Okta, Microsoft Entra ID / Azure AD, Keycloak, Authentik, Kanidm, GitLab, etc.).
+
+An admin can configure SSO from **Notebook settings -> People** (`/notebook/settings/people`) or configure it through environment variables for automated deployments.
+
+### Settings in the web UI
+
+1. Open **Notebook settings** -> **People**.
+2. Select **OpenID Connect**.
+3. Fill in:
+   - **Provider name**: Display label shown on the login button (e.g. `Google Workspace`, `Okta`).
+   - **Issuer URL**: The base discovery URL of your identity provider that hosts `/.well-known/openid-configuration` (e.g. `https://accounts.google.com` or `https://dev-12345.okta.com`). The settings form verifies connectivity and metadata before saving.
+   - **Client ID** and **Client Secret**: Provided by your identity provider's client registration. Client secrets are encrypted at rest using `Notebook.Secrets` and AES-256-GCM.
+   - **Callback URL (Redirect URI)**: Register this address in your identity provider's client settings (e.g. `https://notebook.example.com/users/auth/oidc/callback`).
+   - **Allowed email domains**: Optional comma- or space-separated list of domains (e.g. `example.com, mycompany.org`). Only users with matching verified emails will be permitted to authenticate.
+   - **Auto-registration toggle**: When enabled, anyone with a valid account on your provider (and matching allowed domains) can sign up without an invitation link. When disabled, new users must have an invitation link from an admin.
+4. **Password sign-in**: Separately under **Password sign-in**, choose whether email and password login remains **Allowed** alongside SSO or **Single Sign-On only**. To prevent accidental lockouts, turning password sign-in off requires your own admin account to be linked to an enabled SSO provider first, and password sign-in automatically stays enabled whenever no SSO provider is active.
+
+### Environment variables & precedence
+
+For containerized deployments (e.g. Kamal, Docker Compose, Kubernetes), OIDC and sign-in policy can also be configured via environment variables.
+
+Non-empty values saved in **Notebook settings** take precedence over `NOTEBOOK_OIDC_*` and `NOTEBOOK_PASSWORD_LOGIN` environment variables; empty saved fields fall back to the environment variables. For lockout recovery, `NOTEBOOK_FORCE_PASSWORD_LOGIN=true` **always** overrides the stored database setting and re-enables email/password sign-in.
+
+| Variable | What it is | Default |
+|---|---|---|
+| `NOTEBOOK_OIDC_ENABLED` | Set to `true` to enable OpenID Connect SSO when unset in the UI. | `false` |
+| `NOTEBOOK_OIDC_NAME` | Provider display name on login buttons. | `Single Sign-On` |
+| `NOTEBOOK_OIDC_ISSUER` | Identity provider discovery URL. | `""` |
+| `NOTEBOOK_OIDC_CLIENT_ID` | OAuth/OIDC client ID. | `""` |
+| `NOTEBOOK_OIDC_CLIENT_SECRET` | OAuth/OIDC client secret. | `""` |
+| `NOTEBOOK_OIDC_ALLOWED_DOMAINS` | Comma- or space-separated list of allowed email domains. | `""` (all domains allowed) |
+| `NOTEBOOK_OIDC_AUTO_REGISTER` | Allow new users without an invitation link (`true`/`false`). | `false` |
+| `NOTEBOOK_PASSWORD_LOGIN` | Default notebook-wide email/password login (`true`/`false`) when unset in the UI. | `true` |
+| `NOTEBOOK_FORCE_PASSWORD_LOGIN` | Emergency recovery override (`true`/`false`): forces email/password login on regardless of stored settings. | `false` |
+
+### Account linking and security
+
+- **Per-provider email linking**: For OIDC (`link_by_email: true`), when a user logs in with SSO for the first time and their verified email matches an existing human user, the identity is linked automatically.
+- **Bot isolation**: Notebook's bot accounts (`bot == true`) are strictly isolated and cannot be authenticated or linked via external providers.
+- **First-user admin**: If a new notebook is set up with SSO before any accounts are registered, the first person to sign in is automatically provisioned as the notebook administrator.
+- **Standard PKCE & JWKS**: Authentication uses [Assent](https://hex.pm/packages/assent) (`Assent.Strategy.OIDC`) with PKCE (`S256`), CSRF state and nonce validation, and cryptographic ID token verification via `Assent.JWTAdapter.AssentJWT` against the provider's JWKS endpoint (supporting RSA `RS256/384/512`, ECDSA `ES256/384/512`, and `EdDSA`).
+
 ## Secrets
 
 The notebook's secrets (a bucket's key, and the tokens and webhook secrets to come) are encrypted in the database (AES-256-GCM, with [Strongbox](https://hex.pm/packages/strongbox), `Notebook.Secrets`). The key is `NOTEBOOK_VAULT_KEY` (`openssl rand -base64 32`); without it, one is derived from `SECRET_KEY_BASE`, so a notebook needs nothing more to start. To rotate, set the new key, keep the old ones in `NOTEBOOK_VAULT_RETIRED_KEYS` (comma-separated), restart, and encrypt them again:
