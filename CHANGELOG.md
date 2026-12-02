@@ -21,6 +21,17 @@ new format when it is saved, or all at once with
 `Notebook.Secrets.rotate()`. Version 0.2.0 does not read the new format:
 to go back to it, give those secrets again.
 
+### Added
+
+- Single sign-on with OpenID Connect (Kanidm, Keycloak, Authentik,
+  Google, Okta and others), set up in **Notebook settings → People** or
+  with the `NOTEBOOK_OIDC_*` variables. An admin can limit it to some
+  email domains, let people join without an invitation, and turn off
+  password sign-in once their own account signs in with SSO; password
+  sign-in stays on while no admin can sign in with SSO, and
+  `NOTEBOOK_FORCE_PASSWORD_LOGIN=true` turns it back on. See the
+  [self-hosting guide](guides/self-hosting.md#single-sign-on-openid-connect).
+
 ### Changed
 
 - The notebook's secrets are encrypted with
