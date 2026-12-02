@@ -93,18 +93,18 @@ defmodule Notebook.OIDCTest do
     end
   end
 
-  describe "domain_allowed?/2" do
+  describe "ExternalPolicy.domain_allowed?/2" do
     test "allows all when allowed_domains is empty or nil" do
-      assert OIDC.domain_allowed?("alice@example.com", "")
-      assert OIDC.domain_allowed?("alice@company.org", nil)
+      assert ExternalPolicy.domain_allowed?("", "alice@example.com")
+      assert ExternalPolicy.domain_allowed?(nil, "alice@company.org")
     end
 
     test "matches case-insensitively on comma or space-separated list" do
       domains = "company.com, partner.org  corp.net"
-      assert OIDC.domain_allowed?("alice@company.com", domains)
-      assert OIDC.domain_allowed?("BOB@PARTNER.ORG", domains)
-      assert OIDC.domain_allowed?("carol@corp.net", domains)
-      refute OIDC.domain_allowed?("dave@other.com", domains)
+      assert ExternalPolicy.domain_allowed?(domains, "alice@company.com")
+      assert ExternalPolicy.domain_allowed?(domains, "BOB@PARTNER.ORG")
+      assert ExternalPolicy.domain_allowed?(domains, "carol@corp.net")
+      refute ExternalPolicy.domain_allowed?(domains, "dave@other.com")
     end
   end
 
@@ -600,6 +600,47 @@ defmodule Notebook.OIDCTest do
       on_exit(fn -> System.delete_env("NOTEBOOK_FORCE_PASSWORD_LOGIN") end)
 
       assert Accounts.password_login?() == true
+    end
+
+    test "keeps password login on when NOTEBOOK_PASSWORD_LOGIN=false but no admin can sign in with SSO",
+         %{scope: scope, admin: admin} do
+      Req.Test.stub(Notebook.OIDC, fn conn ->
+        Req.Test.json(conn, %{
+          "issuer" => "https://auth.example.com",
+          "authorization_endpoint" => "https://auth.example.com/auth",
+          "token_endpoint" => "https://auth.example.com/token",
+          "jwks_uri" => "https://auth.example.com/jwks"
+        })
+      end)
+
+      {:ok, _} =
+        OIDC.save(scope, %{
+          "enabled" => "true",
+          "name" => "Okta",
+          "issuer" => "https://auth.example.com",
+          "client_id" => "client-1",
+          "client_secret" => "secret-1"
+        })
+
+      # No stored sign-in setting: the environment variable decides
+      Repo.delete_all(from s in Notebook.Storage.Setting, where: s.key == "sign_in")
+      System.put_env("NOTEBOOK_PASSWORD_LOGIN", "false")
+      on_exit(fn -> System.delete_env("NOTEBOOK_PASSWORD_LOGIN") end)
+
+      # No admin has an SSO identity yet, so passwords stay on
+      assert Accounts.password_login?() == true
+
+      {:ok, _} =
+        %UserIdentity{user_id: admin.id}
+        |> UserIdentity.changeset(%{
+          provider: "oidc",
+          issuer: "https://auth.example.com",
+          uid: "admin-sub",
+          email: admin.email
+        })
+        |> Repo.insert()
+
+      assert Accounts.password_login?() == false
     end
   end
 

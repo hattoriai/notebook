@@ -53,7 +53,7 @@ defmodule NotebookWeb.UserLiveTest do
       {:ok, view, html} = live(conn, ~p"/users/log-in")
 
       assert html =~ "Log in with Google Workspace"
-      assert has_element?(view, "#sso-login[href='/users/auth/oidc']")
+      assert has_element?(view, "#sso-login-oidc[href='/users/auth/oidc']")
       assert has_element?(view, "#login_form_password")
     end
 
@@ -77,7 +77,7 @@ defmodule NotebookWeb.UserLiveTest do
       {:ok, view, html} = live(conn, ~p"/users/log-in")
 
       assert html =~ "Log in with Google Workspace"
-      assert has_element?(view, "#sso-login")
+      assert has_element?(view, "#sso-login-oidc")
       refute has_element?(view, "#login_form_password")
     end
 
@@ -106,7 +106,7 @@ defmodule NotebookWeb.UserLiveTest do
       {:ok, view, html} = live(conn, ~p"/users/register")
 
       assert html =~ "Join with Google Workspace"
-      assert has_element?(view, "#sso-register[href='/users/auth/oidc']")
+      assert has_element?(view, "#sso-register-oidc[href='/users/auth/oidc']")
     end
 
     test "renders SSO join button when invite-only but auto_register is true", %{
@@ -118,7 +118,7 @@ defmodule NotebookWeb.UserLiveTest do
       {:ok, view, html} = live(conn, ~p"/users/register")
 
       assert html =~ "People with an account on Google Workspace can join directly."
-      assert has_element?(view, "#sso-register-auto[href='/users/auth/oidc']")
+      assert has_element?(view, "#sso-register-auto-oidc[href='/users/auth/oidc']")
     end
   end
 

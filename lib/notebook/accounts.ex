@@ -344,15 +344,29 @@ defmodule Notebook.Accounts do
   @doc """
   Whether people may sign in and register with an email and password.
 
-  Always `true` when `NOTEBOOK_FORCE_PASSWORD_LOGIN=true` is set or when no
-  external identity provider is currently enabled.
+  Always `true` when `NOTEBOOK_FORCE_PASSWORD_LOGIN=true` is set, when no
+  external identity provider is currently enabled, or when no admin has an
+  identity on an enabled provider. The last guard covers every way password
+  sign-in can be turned off (the settings page or `NOTEBOOK_PASSWORD_LOGIN`),
+  so the notebook never ends up with no admin able to sign in.
   """
   def password_login? do
     cond do
       password_login_forced?() -> true
       not Providers.any_enabled?() -> true
-      true -> stored_password_login()
+      stored_password_login() -> true
+      true -> not admin_signs_in_externally?()
     end
+  end
+
+  defp admin_signs_in_externally? do
+    providers = Providers.enabled_keys()
+
+    Repo.exists?(
+      from i in UserIdentity,
+        join: u in assoc(i, :user),
+        where: u.admin and not u.bot and i.provider in ^providers
+    )
   end
 
   @doc """

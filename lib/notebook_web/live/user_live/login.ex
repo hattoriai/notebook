@@ -1,7 +1,8 @@
 defmodule NotebookWeb.UserLive.Login do
   use NotebookWeb, :live_view
 
-  alias Notebook.{Accounts, Invitations, OIDC}
+  alias Notebook.{Accounts, Invitations}
+  alias Notebook.Accounts.Providers
 
   @impl true
   def mount(_params, _session, socket) do
@@ -12,7 +13,7 @@ defmodule NotebookWeb.UserLive.Login do
        form: to_form(%{"email" => email}, as: "user"),
        invite_only: Invitations.invite_only?(),
        password_login: Accounts.password_login?(),
-       oidc: OIDC.config()
+       providers: Providers.enabled()
      )}
   end
 
@@ -28,24 +29,25 @@ defmodule NotebookWeb.UserLive.Login do
       </div>
       <section class="auth-panel" aria-labelledby="login-title">
         <p class="eyebrow">Notebook</p><h2 id="login-title">Log in</h2>
-        <p :if={not @invite_only or (@oidc.enabled and @oidc.auto_register)}>
+        <p :if={not @invite_only or Enum.any?(@providers, & &1.auto_register)}>
           New here? <.link navigate={~p"/users/register"}>Create an account</.link>
         </p>
-        <p :if={@invite_only and not (@oidc.enabled and @oidc.auto_register)}>
+        <p :if={@invite_only and not Enum.any?(@providers, & &1.auto_register)}>
           New here? Ask an admin of this notebook for an invitation.
         </p>
 
-        <div :if={@oidc.enabled} class="mb-4">
+        <div :if={@providers != []} class="mb-4 space-y-2">
           <.link
-            id="sso-login"
-            href={~p"/users/auth/oidc"}
+            :for={provider <- @providers}
+            id={"sso-login-#{provider.key}"}
+            href={~p"/users/auth/#{provider.key}"}
             class="button button-primary w-full justify-center"
           >
-            Log in with {@oidc.name} <span aria-hidden="true">↗</span>
+            Log in with {provider.name} <span aria-hidden="true">↗</span>
           </.link>
         </div>
 
-        <p :if={@oidc.enabled and @password_login} class="text-xs text-center my-4 opacity-60">
+        <p :if={@providers != [] and @password_login} class="text-xs text-center my-4 opacity-60">
           or with an email and password
         </p>
 
