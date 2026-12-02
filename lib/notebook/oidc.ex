@@ -136,17 +136,6 @@ defmodule Notebook.OIDC do
 
   defp maybe_probe(_config, _changeset), do: :ok
 
-  @doc "Whether a given email matches the allowed domains."
-  def domain_allowed?(email, allowed_domains \\ nil)
-
-  def domain_allowed?(email, nil) do
-    ExternalPolicy.domain_allowed?(config().allowed_domains, email)
-  end
-
-  def domain_allowed?(email, allowed_domains) do
-    ExternalPolicy.domain_allowed?(allowed_domains, email)
-  end
-
   ## Protocol & Verification (via Assent)
 
   @doc "Discovers OIDC configuration from the issuer URL."

@@ -79,7 +79,7 @@ An admin can configure SSO from **Notebook settings -> People** (`/notebook/sett
    - **Callback URL (Redirect URI)**: Register this address in your identity provider's client settings (e.g. `https://notebook.example.com/users/auth/oidc/callback`).
    - **Allowed email domains**: Optional comma- or space-separated list of domains (e.g. `example.com, mycompany.org`). Only users with matching verified emails will be permitted to authenticate.
    - **Auto-registration toggle**: When enabled, anyone with a valid account on your provider (and matching allowed domains) can sign up without an invitation link. When disabled, new users must have an invitation link from an admin.
-4. **Password sign-in**: Separately under **Password sign-in**, choose whether email and password login remains **Allowed** alongside SSO or **Single Sign-On only**. To prevent accidental lockouts, turning password sign-in off requires your own admin account to be linked to an enabled SSO provider first, and password sign-in automatically stays enabled whenever no SSO provider is active.
+4. **Password sign-in**: Separately under **Password sign-in**, choose whether email and password login remains **Allowed** alongside SSO or **Single Sign-On only**. To prevent accidental lockouts, turning password sign-in off requires your own admin account to be linked to an enabled SSO provider first. Password sign-in also stays enabled whenever no SSO provider is active, or no admin has an identity on an enabled one, however it was turned off (the settings page or `NOTEBOOK_PASSWORD_LOGIN=false`).
 
 ### Environment variables & precedence
 

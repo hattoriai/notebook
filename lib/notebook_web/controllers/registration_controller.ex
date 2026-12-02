@@ -32,9 +32,8 @@ defmodule NotebookWeb.RegistrationController do
 
       {:error, changeset} ->
         message =
-          Enum.map_join(changeset.errors, ", ", fn {field, {reason, _}} ->
-            "#{field} #{reason}"
-          end)
+          changeset.errors
+          |> Enum.map_join(", ", fn {field, {reason, _}} -> "#{field} #{reason}" end)
 
         conn
         |> put_flash(:error, message)
