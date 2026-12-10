@@ -63,6 +63,9 @@ to go back to it, give those secrets again.
   own, derived from the vault's key, and is bound to its column. The
   vault's keys, and how they rotate, are as before.
 - The icon picker of a page shows faintly before its heading is hovered.
+- A database's table has no filters of its own: a view's filters are the
+  view bar's (Filter, Sort), saved for everyone and on every kind of view.
+  A click on a column's header still sorts the table, for you alone.
 
 ## [0.2.0] - 2026-11-25
 

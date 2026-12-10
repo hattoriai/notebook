@@ -1046,6 +1046,7 @@ defmodule NotebookWeb.NotebookLive do
               view={@view}
               actor={@current_scope}
               people={@people}
+              filterable={false}
               searchable
               height="32rem"
             >

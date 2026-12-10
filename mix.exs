@@ -95,8 +95,9 @@ defmodule Notebook.MixProject do
       {:erabi, "~> 0.3"},
       {:oban, "~> 2.20"},
       # Until 0.2.1 is on Hex (hattoriai/cardbox#6): the table's row actions,
-      # to open a record from it, and a board card's values.
-      {:cardbox, github: "hattoriai/cardbox", ref: "635a4a402b466eedeadfe4a2812b3cdde930d81e"},
+      # to open a record from it, a board card's values, and a table with no
+      # filters of its own.
+      {:cardbox, github: "hattoriai/cardbox", ref: "96c24cd2fd5aa276b3e3b6d45edcec6f248e6880"},
       {:sekisho, "~> 0.2.0"},
       {:narabe, "~> 0.2"},
       # The notebook's secrets, encrypted in the database (Notebook.Vault).

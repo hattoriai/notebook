@@ -66,6 +66,18 @@ defmodule NotebookWeb.AllActionsLiveTest do
     id
   end
 
+  defp grid_config(view, collection) do
+    id = grid(view, collection)
+
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#" <> id)
+    |> LazyHTML.attribute("data-masu")
+    |> hd()
+    |> JSON.decode!()
+  end
+
   test "a table's cells, rows and deletes are the record actions, as the person", %{
     conn: conn,
     hanzo: hanzo,
@@ -272,6 +284,13 @@ defmodule NotebookWeb.AllActionsLiveTest do
     {:ok, _} = Box.insert(collection, %{"Name" => "A tantō", "Status" => "Done"}, actor: scope)
     table = Enum.find(Databases.views(collection), &(&1.type == "table"))
     {:ok, view, _html} = live(conn, ~p"/pages/#{db}")
+
+    # The table has no filters of its own: a filter is the view's. Its
+    # columns sort, for the person.
+    config = grid_config(view, collection)
+    assert config["filterBar"] == false
+    assert Enum.all?(config["columns"], &(&1["filterable"] == false))
+    assert Enum.any?(config["columns"], & &1["sortable"])
 
     # A filter, from the bar: Status is Done.
     view |> element("#view-add-filter") |> render_click()
