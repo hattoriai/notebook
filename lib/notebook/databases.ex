@@ -1,12 +1,13 @@
 defmodule Notebook.Databases do
   @moduledoc """
   Database pages: records of one kind with fields people define, seen as
-  a table (Masu), a board (Narabe), a calendar (Koyomi) or a chart (Fude).
+  a table (Masu), a board (Narabe), a calendar (Koyomi), a chart (Fude)
+  or a gallery of cards.
   A database page owns a Cardbox collection (`Notebook.Cardbox`); who may
   read and change it is who may read and edit the page.
 
   A new database starts with a Name, a Status, an Owner, a Due date and
-  Tags, and a view of each type.
+  Tags, and a table, a board, a calendar and a chart; a gallery is added.
   """
   alias Notebook.Accounts.{Scope, User}
   alias Notebook.Cardbox, as: Box
@@ -27,8 +28,12 @@ defmodule Notebook.Databases do
     {"table", "Table", "hero-table-cells"},
     {"board", "Board", "hero-view-columns"},
     {"calendar", "Calendar", "hero-calendar-days"},
-    {"chart", "Chart", "hero-chart-bar"}
+    {"chart", "Chart", "hero-chart-bar"},
+    {"gallery", "Gallery", "hero-photo"}
   ]
+
+  # The views a new database starts with.
+  @first_views ~w(table board calendar chart)
 
   @field_types [
     {"text", "Text"},
@@ -70,7 +75,7 @@ defmodule Notebook.Databases do
 
   @doc """
   Makes a database page's collection, with the default fields (or
-  `fields`) and a view of each type: the scope edits the page.
+  `fields`) and its first views: the scope edits the page.
   """
   def create(%Scope{} = scope, %Page{kind: "database"} = page, fields \\ @default_fields) do
     with {:ok, collection} <-
@@ -78,6 +83,7 @@ defmodule Notebook.Databases do
              actor: scope
            ) do
       for {type, name, _icon} <- @view_types,
+          type in @first_views,
           options = default_options(type, collection),
           options != :none do
         {:ok, _} =
@@ -108,6 +114,15 @@ defmodule Notebook.Databases do
     end
   end
 
+  # A gallery's cards: their cover, the first file (else link) field, and
+  # a few fields under their title.
+  defp default_options("gallery", collection) do
+    cover = field_of(collection, ~w(file)) || field_of(collection, ~w(url))
+
+    %{size: "medium", fit: "cover", card_fields: card_fields(collection, cover)}
+    |> then(&if(cover, do: Map.put(&1, :cover, cover.key), else: &1))
+  end
+
   defp default_options("chart", collection) do
     case field_of(collection, ~w(status select person checkbox)) do
       nil -> :none
@@ -116,10 +131,10 @@ defmodule Notebook.Databases do
   end
 
   # Under a card's title: up to three of its people, days and choices,
-  # not the one the board groups by.
-  defp card_fields(collection, group_by) do
+  # not the one the board groups by (or the gallery's cover).
+  defp card_fields(collection, except) do
     collection.fields
-    |> Enum.filter(&(&1.type in ~w(person date select multi_select) and &1.key != group_by.key))
+    |> Enum.filter(&(&1.type in ~w(person date select multi_select) and &1.key != key_of(except)))
     |> Enum.take(3)
     |> Enum.map(& &1.key)
   end
@@ -192,7 +207,9 @@ defmodule Notebook.Databases do
   Changes a view: the page's editors may. Its `name`, its `options` (those
   of its type, merged with those it has: a board's `group_by` and
   `card_fields`, a calendar's `date_field`, a table's `hidden` columns, a
-  chart's `kind`, `x`, `y` and `color`), and its `query` (its filter and
+  chart's `kind`, `x`, `y` and `color`, a gallery's `cover` (a file or a
+  link field), `card_fields`, `size` (small, medium, large) and `fit`
+  (cover, contain)), and its `query` (its filter and
   sorts, `Cardbox.Query`'s format), which every person who opens it sees.
   """
   def update_view(scope, collection, view_id, params) do

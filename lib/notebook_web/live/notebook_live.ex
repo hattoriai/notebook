@@ -1067,7 +1067,7 @@ defmodule NotebookWeb.NotebookLive do
                 <div class="cardbox-card">
                   <strong>{record_title(@collection, record)}</strong>
                   <span
-                    :for={{name, text} <- card_values(@collection, @view, record, @people)}
+                    :for={{name, text} <- card_values(@collection, @view, record, @people, @titles)}
                     title={name}
                   >
                     {text}
@@ -1082,6 +1082,36 @@ defmodule NotebookWeb.NotebookLive do
                 </div>
               </:card>
             </Cardbox.Narabe.board>
+            <ul
+              :if={@view.type == "gallery"}
+              id={"gallery-#{@view.id}"}
+              class="database-gallery"
+              data-size={@view.options["size"] || "medium"}
+              data-fit={@view.options["fit"] || "cover"}
+            >
+              <li :for={record <- @records} id={"gallery-card-#{record.id}"} class="gallery-card">
+                <.link navigate={~p"/pages/#{@page}/records/#{record.id}"}>
+                  <span :if={@view.options["cover"]} class="gallery-cover">
+                    <img
+                      :if={cover = Cardbox.Card.cover(@collection, @view, record)}
+                      src={cover.url}
+                      alt=""
+                      loading="lazy"
+                      referrerpolicy="no-referrer"
+                    />
+                  </span>
+                  <strong>{record_title(@collection, record)}</strong>
+                  <span
+                    :for={{name, text} <- card_values(@collection, @view, record, @people, @titles)}
+                    class="gallery-value"
+                    title={name}
+                  >
+                    {text}
+                  </span>
+                </.link>
+              </li>
+              <li :if={@records == []} class="field-hint">No records yet.</li>
+            </ul>
             <div :if={@view.type == "calendar"} class="database-calendar">
               <Cardbox.Koyomi.calendar id="db-calendar" view={@view} on_change="db_day" months={2} />
               <div class="database-day">
@@ -1399,13 +1429,14 @@ defmodule NotebookWeb.NotebookLive do
   defp current(_assigns), do: nil
 
   # The database's views, and the one shown (its id, else the first), with
-  # its records for a board.
+  # its records for a board or a gallery, and the titles of the records
+  # their relations link to.
   defp show_view(%{assigns: %{collection: collection}} = socket, id) do
     views = Databases.views(collection)
     view = Enum.find(views, &(to_string(&1.id) == to_string(id))) || List.first(views)
 
     records =
-      if view && view.type == "board",
+      if view && view.type in ~w(board gallery),
         do: Databases.records(socket.assigns.current_scope, collection, view),
         else: []
 
@@ -1413,6 +1444,7 @@ defmodule NotebookWeb.NotebookLive do
       views: views,
       view: view,
       records: records,
+      titles: Cardbox.Card.titles(Box, collection, records),
       record_pages: Databases.records_with_pages(socket.assigns.page)
     )
   end
@@ -1441,10 +1473,11 @@ defmodule NotebookWeb.NotebookLive do
 
   defp record_title(collection, record), do: Databases.record_title(collection, record)
 
-  # A board card's values: its view's card fields, as Cardbox's own card
-  # shows them.
-  defp card_values(collection, view, record, people) do
-    for {field, text} <- Cardbox.Narabe.card_values(collection, view, record, people),
+  # A card's values: its view's card fields, as Cardbox's own card shows
+  # them, with the titles of the records its relations link to.
+  defp card_values(collection, view, record, people, titles) do
+    for {field, text} <-
+          Cardbox.Card.values(collection, view, record, people: people, titles: titles),
         do: {field.name, text}
   end
 

@@ -975,6 +975,19 @@ html[data-sidebar="hidden"] .sidebar-show { position: fixed; top: 88px; left: 14
 .cardbox-card strong { flex-basis: 100%; }
 .cardbox-card span { font: 12px/1.5 ui-sans-serif, system-ui, sans-serif; color: #6f6a60; }
 
+/* A gallery: a card for each record, its cover above its title. */
+.database-gallery { --card: 15rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--card), 1fr)); gap: 16px; margin: 0; padding: 16px 0; list-style: none; }
+.database-gallery[data-size="small"] { --card: 11rem; }
+.database-gallery[data-size="large"] { --card: 20rem; }
+.gallery-card a { display: flex; flex-direction: column; gap: 4px; height: 100%; padding: 0 0 12px; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: #fbf9f4; color: var(--ink); text-decoration: none; transition: border-color .2s ease, box-shadow .2s ease; }
+.gallery-card a:hover, .gallery-card a:focus-visible { border-color: var(--accent); box-shadow: 0 10px 24px -18px rgba(35, 38, 34, .45); }
+.gallery-cover { position: relative; display: block; aspect-ratio: 16 / 10; margin-bottom: 8px; overflow: hidden; background: #ece7dc; }
+.gallery-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.database-gallery[data-fit="contain"] .gallery-cover img { object-fit: contain; }
+.gallery-card strong { padding: 0 12px; font-weight: 500; }
+.gallery-card a > strong:first-child { padding-top: 12px; }
+.gallery-value { padding: 0 12px; font: 12px/1.5 ui-sans-serif, system-ui, sans-serif; color: #6f6a60; }
+
 /* Notifications (Chime): the Inbox, a row of the sidebar and a page; the
    bell beside the avatar, with the latest at a glance. */
 :root { --chime-ink: var(--ink); --chime-muted: var(--muted); --chime-paper: #fbf9f4; --chime-line: var(--rule); --chime-accent: var(--accent); --chime-unread: #f3ede1; --chime-radius: 10px; }

@@ -81,6 +81,65 @@ defmodule NotebookWeb.DatabasesLiveTest do
     assert view |> element(".database-view-tab.is-current") |> render() =~ "Board"
   end
 
+  test "a gallery shows each record as a card, its cover an image, and opens it", %{
+    conn: conn,
+    hanzo: hanzo,
+    scope: scope,
+    page: page,
+    collection: collection
+  } do
+    {:ok, collection} =
+      Databases.add_field(scope, collection, %{"name" => "Picture", "type" => "url"})
+
+    {:ok, [record]} = Box.list(collection)
+
+    {:ok, _} =
+      Box.update(collection, record.id, %{"Picture" => "https://example.com/blade.png"},
+        actor: scope
+      )
+
+    {:ok, view, _html} = live(log_in_user(conn, hanzo), ~p"/pages/#{page}")
+    refute has_element?(view, ".database-view-tab", "Gallery")
+
+    view |> element(".database-menu-panel button", "Gallery") |> render_click()
+    assert view |> element(".database-view-tab.is-current") |> render() =~ "Gallery"
+
+    gallery = Enum.find(Databases.views(collection), &(&1.type == "gallery"))
+    assert gallery.options["cover"] == "picture"
+
+    card = "#gallery-card-#{record.id}"
+    assert has_element?(view, "#{card} img[src='https://example.com/blade.png']")
+    assert has_element?(view, "#{card} a[href='/pages/#{page.slug}/records/#{record.id}']")
+    assert has_element?(view, card, "The rain blade")
+
+    # Its settings: no cover, small cards, the status on them.
+    view |> element("#view-settings") |> render_click()
+
+    view
+    |> form("#view-settings-form",
+      view: %{
+        cover: "",
+        size: "small",
+        fit: "contain",
+        card_fields: %{
+          "status" => "true",
+          "owner" => "false",
+          "due" => "false",
+          "tags" => "false"
+        }
+      }
+    )
+    |> render_submit()
+
+    assert %{"size" => "small", "fit" => "contain", "card_fields" => ["status"]} =
+             options = Enum.find(Databases.views(collection), &(&1.id == gallery.id)).options
+
+    refute Map.has_key?(options, "cover")
+    refute has_element?(view, "#{card} img")
+    assert has_element?(view, "#{card} .gallery-value", "In progress")
+    assert has_element?(view, ".database-gallery[data-size='small']")
+  end
+
   test "a commenter reads the database and changes nothing", %{yuki: yuki, conn: conn, page: page} do
     {:ok, view, html} = live(log_in_user(conn, yuki), ~p"/pages/#{page}")
     assert html =~ "The rain blade"
