@@ -70,9 +70,11 @@ to go back to it, give those secrets again.
   pin, in its view, for everyone. Those of a reader stay theirs until
   they leave. A table open while someone saves a change to its view takes
   it without losing your place, except what you have changed yourself.
-- In a database's table, a currency number shows as money in its
-  currency (`¥1,200,000`), and a percent number as a percentage
-  (`0.125` as `12.5%`, as charts show it).
+- A number shows in its unit: in a database's table, a currency number
+  as money in its currency (`¥1,200,000`) and a percent number as the
+  percentage it holds (`50` as `50%`); on a record's page, with its `%`
+  or currency beside it. A chart of a percent number writes `50` as
+  `50%`, where it wrote `5000%`.
 
 ### Security
 

@@ -59,6 +59,47 @@ defmodule NotebookWeb.RecordPagesLiveTest do
     assert has_element?(page_view, "#record-fields-form input[name='record[name]']")
   end
 
+  test "a percent number shows as the percentage it holds, and money in its currency",
+       %{
+         conn: conn,
+         scope: scope,
+         yuki: yuki,
+         forge: forge,
+         books: books,
+         collection: c,
+         record: record
+       } do
+    {:ok, c} =
+      Box.add_field(c, %{name: "Read", type: "number", options: %{format: "percent"}},
+        actor: scope
+      )
+
+    {:ok, c} =
+      Box.add_field(
+        c,
+        %{name: "Price", type: "number", options: %{format: "currency", currency: "JPY"}},
+        actor: scope
+      )
+
+    {:ok, _} = Box.update(c, record.id, %{"Read" => 50, "Price" => 380_000}, actor: scope)
+
+    {:error, {:live_redirect, %{to: path}}} =
+      live(conn, ~p"/pages/#{books}/records/#{record.id}")
+      |> elem(1)
+      |> element("#record-kind-text")
+      |> render_click()
+
+    {:ok, view, _html} = live(conn, path)
+    assert has_element?(view, "#record-field-read input[value='50']")
+    assert has_element?(view, "#record-field-read .record-unit", "%")
+    assert has_element?(view, "#record-field-price .record-unit", "JPY")
+
+    {:ok, _} = Spaces.add_member(scope, forge, yuki, "commenter")
+    {:ok, reader, _html} = live(log_in_user(build_conn(), yuki), path)
+    assert render(element(reader, "#record-field-read")) =~ "50%"
+    assert render(element(reader, "#record-field-price")) =~ "380,000 JPY"
+  end
+
   test "the record's page and the record keep one title, and its fields change from the page",
        %{conn: conn, scope: scope, books: books, collection: collection, record: record} do
     {:ok, page} = Databases.open_record(scope, books, record.id, "text")

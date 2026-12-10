@@ -85,7 +85,7 @@ defmodule Notebook.MixProject do
       {:issho, "~> 0.6"},
       {:kotoba, "~> 0.9"},
       {:hakushi, "~> 0.7"},
-      {:masu, "~> 0.10"},
+      {:masu, "~> 0.10.1"},
       {:sake, "~> 0.6.1"},
       {:koyomi, "~> 0.2.1"},
       {:fude, "~> 0.8"},
@@ -94,9 +94,8 @@ defmodule Notebook.MixProject do
       {:chime, "~> 0.1"},
       {:erabi, "~> 0.3"},
       {:oban, "~> 2.20"},
-      # Until Cardbox's next release is on Hex: 0.3.1 and a table that saves
-      # its view's layout (save_layout), pins columns and shows money.
-      {:cardbox, github: "hattoriai/cardbox", ref: "e993dd7e03547d4ad72d85222c9204d4a50ddc4b"},
+      # Until 0.4.0 is on Hex (hattoriai/cardbox#9): its release commit.
+      {:cardbox, github: "hattoriai/cardbox", ref: "9bf246ccbda715ee6c1dd747d7630b7a9811a118"},
       {:sekisho, "~> 0.2.0"},
       {:narabe, "~> 0.2"},
       # The notebook's secrets, encrypted in the database (Notebook.Vault).

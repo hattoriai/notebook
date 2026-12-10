@@ -212,6 +212,8 @@ defmodule NotebookWeb.RecordFieldsComponent do
   end
 
   defp field_input(%{field: %Field{type: "number"}} = assigns) do
+    assigns = assign(assigns, unit: unit(assigns.field))
+
     ~H"""
     <input
       type="number"
@@ -222,6 +224,7 @@ defmodule NotebookWeb.RecordFieldsComponent do
       placeholder="Empty"
       phx-debounce="blur"
     />
+    <span :if={@unit} class="record-unit">{@unit}</span>
     """
   end
 
@@ -304,6 +307,20 @@ defmodule NotebookWeb.RecordFieldsComponent do
   defp text(%Field{type: "checkbox"} = field, record, _collection, _people),
     do: if(record.data[field.key], do: "Yes", else: "No")
 
+  defp text(%Field{type: "number"} = field, record, _collection, _people) do
+    case record.data[field.key] do
+      n when is_number(n) ->
+        case unit(field) do
+          nil -> grouped(n)
+          "%" -> grouped(n) <> "%"
+          code -> grouped(n) <> " " <> code
+        end
+
+      _other ->
+        nil
+    end
+  end
+
   defp text(field, record, collection, _people) do
     case Cardbox.Record.to_map(record, collection)[field.name] do
       value when is_binary(value) or is_number(value) -> to_string(value)
@@ -311,5 +328,29 @@ defmodule NotebookWeb.RecordFieldsComponent do
       value when is_list(value) -> Enum.map_join(value, ", ", &to_string/1)
       value -> inspect(value)
     end
+  end
+
+  # What a number is in: a percent number is the percentage (50 is 50%),
+  # money its currency.
+  defp unit(%Field{options: %{"format" => "percent"}}), do: "%"
+  defp unit(%Field{options: %{"format" => "currency", "currency" => code}}), do: code
+  defp unit(_field), do: nil
+
+  # A number with its thousands apart: 380000 is 380,000.
+  defp grouped(n) do
+    [int | frac] = n |> to_string() |> String.split(".", parts: 2)
+
+    {sign, int} =
+      if String.starts_with?(int, "-"), do: {"-", String.slice(int, 1..-1//1)}, else: {"", int}
+
+    int =
+      int
+      |> String.reverse()
+      |> String.graphemes()
+      |> Enum.chunk_every(3)
+      |> Enum.map_join(",", &Enum.join/1)
+      |> String.reverse()
+
+    Enum.join([sign <> int | frac], ".")
   end
 end

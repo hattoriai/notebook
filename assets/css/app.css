@@ -1468,6 +1468,7 @@ input[type="checkbox"]:disabled { cursor: default; opacity: .55; }
 .record-fields input:not([type="checkbox"]):hover, .record-fields select:hover { border-color: var(--rule); }
 .record-fields input:focus, .record-fields select:focus { outline: none; border-color: var(--accent); background: var(--paper); }
 .record-fields .record-empty { color: var(--muted); opacity: .7; }
+.record-fields .record-unit { color: var(--muted); }
 .record-choice { display: inline-flex; cursor: pointer; }
 .record-choice .cardbox-choice.is-off { opacity: .4; }
 .record-choice:hover .cardbox-choice.is-off { opacity: .75; }
