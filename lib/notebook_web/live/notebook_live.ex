@@ -422,7 +422,6 @@ defmodule NotebookWeb.NotebookLive do
       issho: nil,
       collection: collection,
       people: Databases.people(page),
-      field_form: nil,
       attach_form: nil,
       attach_records: [],
       day: nil,
@@ -937,6 +936,15 @@ defmodule NotebookWeb.NotebookLive do
                 <.icon name="hero-plus" class="size-4" /> Field
               </button>
               <button
+                type="button"
+                class="database-add"
+                id="edit-fields"
+                phx-click="db_fields"
+                aria-label="Edit fields"
+              >
+                <.icon name="hero-adjustments-horizontal" class="size-4" /> Edit fields
+              </button>
+              <button
                 :if={Databases.fields_of(@collection, ["file"]) != []}
                 type="button"
                 class="database-add"
@@ -981,77 +989,14 @@ defmodule NotebookWeb.NotebookLive do
             <button class="button button-primary" type="submit">Attach</button>
             <button class="copy-action" type="button" phx-click="db_cancel_attach">Cancel</button>
           </.form>
-          <.form
-            :if={@field_form}
-            for={@field_form}
-            id="field-form"
-            phx-change="db_field_change"
-            phx-submit="db_add_field"
-            class="folder-form"
-          >
-            <input
-              data-1p-ignore
-              name="field[name]"
-              value={@field_form[:name].value}
-              placeholder="A field's name: Client, Price, Due…"
-              maxlength="60"
-              required
-              autofocus
-            />
-            <Erabi.Components.select
-              id="field-type"
-              name="field[type]"
-              value={@field_form[:type].value}
-              options={for {type, name} <- Databases.field_types(), do: {name, type}}
-              label="Type"
-              clearable={false}
-            />
-            <Erabi.Components.select
-              :if={@field_form[:type].value == "number"}
-              id="field-format"
-              name="field[format]"
-              value={@field_form[:format].value}
-              options={for {format, name} <- Databases.number_formats(), do: {name, format}}
-              label="Format"
-              clearable={false}
-            />
-            <input
-              :if={@field_form[:type].value == "number" and @field_form[:format].value == "currency"}
-              data-1p-ignore
-              name="field[currency]"
-              value={@field_form[:currency].value || "EUR"}
-              aria-label="Currency"
-              placeholder="EUR"
-              maxlength="3"
-              size="4"
-            />
-            <%= if @field_form[:type].value == "repeat" do %>
-              <Erabi.Components.select
-                id="field-date"
-                name="field[date]"
-                value={@field_form[:date].value}
-                options={
-                  for {key, name} <- Databases.fields_of(@collection, ["date"]),
-                      do: {"Moves #{name}", key}
-                }
-                label="The date it moves"
-                clearable={false}
-              />
-              <Erabi.Components.select
-                id="field-done"
-                name="field[done]"
-                value={@field_form[:done].value}
-                options={
-                  for {key, name} <- Databases.fields_of(@collection, ~w(status checkbox)),
-                      do: {"When #{name} is done", key}
-                }
-                label="When it is done"
-                clearable={false}
-              />
-            <% end %>
-            <button class="button button-primary" type="submit">Add field</button>
-            <button class="copy-action" type="button" phx-click="db_cancel_field">Cancel</button>
-          </.form>
+          <.live_component
+            :if={@can_edit?}
+            module={NotebookWeb.DatabaseFieldsComponent}
+            id="database-fields"
+            page={@page}
+            collection={@collection}
+            scope={@current_scope}
+          />
           <div :if={@view} id="database-frame" class="space-frame database-frame">
             <Cardbox.Masu.table
               :if={@view.type == "table"}
@@ -2149,16 +2094,16 @@ defmodule NotebookWeb.NotebookLive do
     end
   end
 
-  def handle_event("db_new_field", _params, socket),
-    do:
-      {:noreply,
-       assign(socket, field_form: to_form(%{"name" => "", "type" => "text"}, as: :field))}
+  # A database's fields (NotebookWeb.DatabaseFieldsComponent).
+  def handle_event("db_new_field", _params, socket) do
+    NotebookWeb.DatabaseFieldsComponent.open(:new)
+    {:noreply, socket}
+  end
 
-  def handle_event("db_cancel_field", _params, socket),
-    do: {:noreply, assign(socket, field_form: nil)}
-
-  def handle_event("db_field_change", %{"field" => params}, socket),
-    do: {:noreply, assign(socket, field_form: to_form(params, as: :field))}
+  def handle_event("db_fields", _params, socket) do
+    NotebookWeb.DatabaseFieldsComponent.open(:list)
+    {:noreply, socket}
+  end
 
   def handle_event("db_new_attach", _params, socket) do
     %{collection: collection, current_scope: scope} = socket.assigns
@@ -2224,20 +2169,6 @@ defmodule NotebookWeb.NotebookLive do
     end
   end
 
-  def handle_event("db_add_field", %{"field" => params}, socket) do
-    args =
-      params
-      |> Map.take(~w(format currency date done))
-      |> Map.reject(fn {_key, value} -> value in [nil, ""] end)
-      |> Map.merge(%{"page_id" => socket.assigns.page.id, "name" => params["name"] || ""})
-      |> Map.put("type", params["type"])
-
-    case NotebookWeb.Act.act(socket.assigns.current_scope, Notebook.Actions.AddField, args) do
-      {:ok, _receipt} -> {:noreply, socket |> assign(field_form: nil) |> reload_database()}
-      {:error, reason} -> {:noreply, put_flash(socket, :error, Issho.Action.message(reason))}
-    end
-  end
-
   def handle_event("db_move", params, socket) do
     %{collection: collection, view: view, current_scope: scope} = socket.assigns
 
@@ -2285,6 +2216,11 @@ defmodule NotebookWeb.NotebookLive do
      |> reload_database()
      |> Koyomi.Live.refresh_days("db-calendar")}
   end
+
+  # A database's fields or views changed from their panels: shown at once
+  # (Cardbox's event tells the others).
+  def handle_info(:database_changed, %{assigns: %{page: %Page{kind: "database"}}} = socket),
+    do: {:noreply, reload_database(socket)}
 
   # Published, or taken back, from its dialog: the page's bar says so.
   def handle_info({:agents_changed, %Page{} = page}, socket),

@@ -171,6 +171,88 @@ defmodule NotebookWeb.AllActionsLiveTest do
     assert Enum.any?(fields, &(&1["name"] == "Smith"))
   end
 
+  test "a field's options, name and type changed, and the field deleted, by the person and by the agent",
+       %{conn: conn, hanzo: hanzo, scope: scope, db: db, collection: collection, record: record} do
+    {:ok, view, _html} = live(conn, ~p"/pages/#{db}")
+
+    # A new select, with its options.
+    view |> element("button", "Field") |> render_click()
+    view |> form("#field-form", field: %{name: "Category", type: "select"}) |> render_change()
+    view |> element("#field-form button", "Add an option") |> render_click()
+    view |> element("#field-form button", "Add an option") |> render_click()
+
+    view
+    |> form("#field-form",
+      field: %{
+        name: "Category",
+        type: "select",
+        choices: %{"0" => %{name: "Fiction"}, "1" => %{name: "Non-fiction", color: "blue"}}
+      }
+    )
+    |> render_submit()
+
+    done("add_field")
+    collection = Box.get_collection!(collection.id)
+    category = Cardbox.Collection.field(collection, "Category")
+
+    assert [%{"name" => "Fiction"}, %{"name" => "Non-fiction", "color" => "blue"}] =
+             Cardbox.Field.choices(category)
+
+    {:ok, _} = Box.update(collection, record.id, %{"Category" => "Fiction"}, actor: scope)
+
+    # Renamed, with an option renamed by its id: the record keeps it.
+    view |> element("#edit-fields") |> render_click()
+    view |> element("#field-category button", "Edit") |> render_click()
+    assert has_element?(view, "#field-form input[value='Fiction']")
+
+    view
+    |> form("#field-form",
+      field: %{
+        name: "Kind",
+        type: "select",
+        choices: %{"0" => %{name: "Literature"}, "1" => %{name: "Non-fiction"}}
+      }
+    )
+    |> render_submit()
+
+    done("update_field")
+    collection = Box.get_collection!(collection.id)
+    kind = Cardbox.Collection.field(collection, "Kind")
+    assert Enum.map(Cardbox.Field.choices(kind), & &1["name"]) == ["Literature", "Non-fiction"]
+
+    assert Cardbox.Record.to_map(Box.get(collection, record.id), collection)["Kind"] ==
+             "Literature"
+
+    assert has_element?(view, "#field-category", "Literature")
+
+    # The agent adds an option; the person deletes the field.
+    assert {:ok, %{"fields" => _}} =
+             tool(
+               "update_field",
+               %{
+                 "page_id" => db.id,
+                 "field" => "Kind",
+                 "choices" => [
+                   %{"name" => "Literature"},
+                   %{"name" => "Non-fiction"},
+                   %{"name" => "Poetry", "color" => "pink"}
+                 ]
+               },
+               hanzo
+             )
+
+    view |> element("#field-category button", "Edit") |> render_click()
+    view |> element("#field-form button", "Delete field") |> render_click()
+    done("delete_field")
+    refute Cardbox.Collection.field(Box.get_collection!(collection.id), "Kind")
+    refute has_element?(view, "#field-category")
+
+    assert {:ok, _} =
+             tool("delete_field", %{"page_id" => db.id, "field" => "Status"}, hanzo)
+
+    refute Cardbox.Collection.field(Box.get_collection!(collection.id), "Status")
+  end
+
   test "sharing and agents' access are a person's actions only", %{
     conn: conn,
     hanzo: hanzo,

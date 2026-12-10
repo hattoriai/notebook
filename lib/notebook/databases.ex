@@ -167,6 +167,56 @@ defmodule Notebook.Databases do
   end
 
   @doc """
+  Changes a view: the page's editors may. Its `name`, its `options` (those
+  of its type, merged with those it has: a board's `group_by` and
+  `card_fields`, a calendar's `date_field`, a table's `hidden` columns, a
+  chart's `kind`, `x`, `y` and `color`), and its `query` (its filter and
+  sorts, `Cardbox.Query`'s format), which every person who opens it sees.
+  """
+  def update_view(scope, collection, view_id, params) do
+    params = stringify(params)
+
+    case view_of(collection, view_id) do
+      nil ->
+        {:error, "No such view."}
+
+      view ->
+        attrs =
+          %{}
+          |> then(&if(present(params["name"]), do: Map.put(&1, :name, params["name"]), else: &1))
+          |> then(fn attrs ->
+            case params["options"] do
+              %{} = options ->
+                Map.put(attrs, :options, Map.merge(view.options, stringify(options)))
+
+              _none ->
+                attrs
+            end
+          end)
+          |> then(fn attrs ->
+            case params["query"] do
+              %{} = query -> Map.put(attrs, :query, stringify(query))
+              _none -> attrs
+            end
+          end)
+
+        Box.update_view(collection, view, attrs, actor: scope)
+    end
+  end
+
+  @doc "Deletes a view, but not a database's last: the page's editors may."
+  def delete_view(scope, collection, view_id) do
+    case {view_of(collection, view_id), views(collection)} do
+      {nil, _views} -> {:error, "No such view."}
+      {_view, [_last]} -> {:error, "A database keeps one view at least."}
+      {view, _views} -> Box.delete_view(collection, view, actor: scope)
+    end
+  end
+
+  defp view_of(collection, id),
+    do: Enum.find(views(collection), &(to_string(&1.id) == to_string(id)))
+
+  @doc """
   Adds a field: the page's editors may. A number takes its `format`, and
   a `currency` (`"EUR"`) as money; a repeat its `date` and `done` fields
   (by key), else the database's first date and its first status or
@@ -180,8 +230,15 @@ defmodule Notebook.Databases do
     )
   end
 
-  defp options(_collection, type, _params) when type in ~w(select multi_select),
-    do: %{choices: []}
+  defp options(_collection, type, params) when type in ~w(select multi_select),
+    do: %{choices: choices(params["choices"]) || []}
+
+  defp options(_collection, "status", params) do
+    case choices(params["choices"]) do
+      nil -> %{}
+      choices -> %{choices: choices}
+    end
+  end
 
   defp options(_collection, "number", params) do
     case params["format"] do
@@ -199,6 +256,118 @@ defmodule Notebook.Databases do
   end
 
   defp options(_collection, _type, _params), do: %{}
+
+  @doc """
+  Changes a field: the page's editors may. Its `name`, its `type` (its
+  values converted, `Cardbox.update_field/4`), a number's `format` and
+  `currency`, and the `choices` of a select, a multi-select or a status
+  (each a name, and maybe its id, color and group: a choice given by its
+  id is renamed, one left out is removed from the records that had it).
+  """
+  def update_field(scope, collection, field_ref, params) do
+    case Cardbox.Collection.field(collection, field_ref) do
+      nil ->
+        {:error, "No field of that name."}
+
+      field ->
+        type = present(params["type"]) || field.type
+        attrs = %{name: present(params["name"]) || field.name, type: type}
+        attrs = put_options(attrs, collection, field, type, params)
+        Box.update_field(collection, field.key, attrs, actor: scope)
+    end
+  end
+
+  # The options a change gives: a field that keeps its type keeps those it
+  # is not given; a new type's are made as a new field's.
+  defp put_options(attrs, collection, %{type: type} = field, type, params) do
+    given =
+      case type do
+        t when t in ~w(select multi_select status) ->
+          case choices(params["choices"]) do
+            nil -> %{}
+            choices -> %{"choices" => choices}
+          end
+
+        "number" ->
+          if present(params["format"]),
+            do: stringify(options(collection, "number", params)),
+            else: %{}
+
+        _ ->
+          %{}
+      end
+
+    if given == %{}, do: attrs, else: Map.put(attrs, :options, Map.merge(field.options, given))
+  end
+
+  # A field that becomes a select, a multi-select or a status with no
+  # choices given takes a choice for each value its records have (Cardbox).
+  defp put_options(attrs, collection, _field, type, params) do
+    retyped =
+      if type in ~w(select multi_select status) and choices(params["choices"]) == nil,
+        do: %{},
+        else: options(collection, type, params)
+
+    case retyped do
+      options when options == %{} -> attrs
+      options -> Map.put(attrs, :options, options)
+    end
+  end
+
+  defp stringify(map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
+
+  @doc "Deletes a field, and its values in every record: the page's editors may."
+  def delete_field(scope, collection, field_ref) do
+    case Cardbox.Collection.field(collection, field_ref) do
+      nil -> {:error, "No field of that name."}
+      field -> Box.delete_field(collection, field.key, actor: scope)
+    end
+  end
+
+  # The choices given, as Cardbox takes them: a list of names, or of maps
+  # (a form's, indexed), without the blank ones; nil if none were given.
+  defp choices(nil), do: nil
+
+  defp choices(choices) when is_map(choices) do
+    choices
+    |> Enum.sort_by(fn {index, _choice} -> to_integer(index) end)
+    |> Enum.map(&elem(&1, 1))
+    |> choices()
+  end
+
+  defp choices(choices) when is_list(choices) do
+    for choice <- choices, choice = choice(choice), choice != nil, do: choice
+  end
+
+  defp choices(_choices), do: nil
+
+  defp choice(name) when is_binary(name), do: choice(%{"name" => name})
+
+  defp choice(%{} = choice) do
+    choice = stringify(choice)
+
+    case String.trim(to_string(choice["name"] || "")) do
+      "" ->
+        nil
+
+      name ->
+        choice
+        |> Map.take(~w(id color group))
+        |> Map.reject(fn {_key, value} -> value in [nil, ""] end)
+        |> Map.put("name", name)
+    end
+  end
+
+  defp choice(_choice), do: nil
+
+  defp to_integer(index) when is_integer(index), do: index
+
+  defp to_integer(index) do
+    case Integer.parse(to_string(index)) do
+      {n, _rest} -> n
+      :error -> 0
+    end
+  end
 
   defp currency(code) when is_binary(code), do: code |> String.trim() |> String.upcase()
   defp currency(_code), do: "EUR"
