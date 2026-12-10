@@ -26,6 +26,11 @@ defmodule Notebook.Pages.Page do
     belongs_to :space, Notebook.Spaces.Space
     belongs_to :folder, Notebook.Spaces.Folder
     field :archived_at, :utc_datetime
+    # A record's page: the database's page, and the record (Cardbox's id).
+    # It is of any kind, and has its database's people (PagePolicy); it is
+    # not in the sidebar, but in its record (Notebook.Databases.open_record/4).
+    belongs_to :record_of, __MODULE__
+    field :record_id, :integer
     # Off limits to agents (Notebook.Permissions): its people work here,
     # agents may not read it, find it or join its room.
     field :closed_to_agents, :boolean, default: false

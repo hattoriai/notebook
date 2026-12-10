@@ -27,6 +27,12 @@ defmodule Notebook.Permissions.PagePolicy do
   derive(:commenter, from: {:folder, :commenter})
   derive(:viewer, from: {:folder, :viewer})
 
+  # A record's page has its database's people.
+  derive(:admin, from: {:record_of, :admin})
+  derive(:editor, from: {:record_of, :editor})
+  derive(:commenter, from: {:record_of, :commenter})
+  derive(:viewer, from: {:record_of, :viewer})
+
   grant_to([:user, :link], by: :edit, link_up_to: :commenter)
 
   # Off limits to agents: the page, or its space. Over every role.

@@ -13,6 +13,8 @@ defmodule Notebook.Databases do
   alias Notebook.{Pages, Spaces}
   alias Notebook.Pages.Page
 
+  import Ecto.Query, only: [from: 2]
+
   @default_fields [
     %{name: "Name", type: "text"},
     %{name: "Status", type: "status"},
@@ -181,27 +183,19 @@ defmodule Notebook.Databases do
         {:error, "No such view."}
 
       view ->
-        attrs =
-          %{}
-          |> then(&if(present(params["name"]), do: Map.put(&1, :name, params["name"]), else: &1))
-          |> then(fn attrs ->
-            case params["options"] do
-              %{} = options ->
-                Map.put(attrs, :options, Map.merge(view.options, stringify(options)))
-
-              _none ->
-                attrs
-            end
-          end)
-          |> then(fn attrs ->
-            case params["query"] do
-              %{} = query -> Map.put(attrs, :query, stringify(query))
-              _none -> attrs
-            end
-          end)
-
-        Box.update_view(collection, view, attrs, actor: scope)
+        Box.update_view(collection, view, view_attrs(view, params), actor: scope)
     end
+  end
+
+  # A view's new name, its options merged with those it has, its query.
+  defp view_attrs(view, params) do
+    options =
+      if is_map(params["options"]), do: Map.merge(view.options, stringify(params["options"]))
+
+    query = if is_map(params["query"]), do: stringify(params["query"])
+
+    %{name: present(params["name"]), options: options, query: query}
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
   end
 
   @doc "Deletes a view, but not a database's last: the page's editors may."
@@ -445,6 +439,135 @@ defmodule Notebook.Databases do
         discard_files(files)
         {:error, "No such record or file field."}
     end
+  end
+
+  ## A record's page
+
+  @doc "The title of a record: its first text field's value."
+  def record_title(collection, record) do
+    case Cardbox.Collection.title_field(collection) do
+      nil -> "Untitled"
+      field -> present(record.data[field.key]) || "Untitled"
+    end
+  end
+
+  @doc "The page of a database's record, if it has one: `{database_page, record_id}`."
+  def record_page(%Page{id: id}, record_id) do
+    Notebook.Repo.get_by(Page, record_of_id: id, record_id: to_integer(record_id))
+  end
+
+  @doc "The ids of the database's records that have a page, as a MapSet."
+  def records_with_pages(%Page{id: id}) do
+    from(p in Page, where: p.record_of_id == ^id and is_nil(p.archived_at), select: p.record_id)
+    |> Notebook.Repo.all()
+    |> MapSet.new()
+  end
+
+  @doc """
+  A record's page: the one it has, or a new one of a kind (`"text"`,
+  `"board"`, `"table"` or `"database"`), titled as the record, in the
+  database's place. The database's editors make it; its readers open the
+  one it has.
+  """
+  def open_record(scope, %Page{kind: "database"} = database, record_id, kind \\ "text") do
+    collection = collection(database)
+    record = record_in(collection, record_id)
+
+    cond do
+      record == nil ->
+        {:error, "That record is gone."}
+
+      page = record_page(database, record.id) ->
+        {:ok, restored(page)}
+
+      not editable?(scope, database) ->
+        {:error, "Nothing is written about this record yet."}
+
+      true ->
+        new_record_page(scope, database, collection, record, kind)
+    end
+  end
+
+  defp new_record_page(scope, database, collection, record, kind) do
+    attrs = %{
+      "title" => String.slice(record_title(collection, record), 0, 160),
+      "kind" => kind,
+      "space_id" => database.space_id,
+      "folder_id" => database.folder_id
+    }
+
+    case Pages.create(scope, attrs, record_of: {database, record.id}) do
+      # Someone made it meanwhile: theirs.
+      {:error, %Ecto.Changeset{}} = error -> record_page(database, record.id) |> made(error)
+      result -> result
+    end
+  end
+
+  defp made(nil, error), do: error
+  defp made(page, _error), do: {:ok, page}
+
+  defp record_in(nil, _id), do: nil
+  defp record_in(collection, id), do: Box.get(collection, to_integer(id))
+
+  # A record's page archived with its record comes back with it.
+  defp restored(%Page{archived_at: nil} = page), do: page
+
+  defp restored(page),
+    do: page |> Ecto.Changeset.change(archived_at: nil) |> Notebook.Repo.update!()
+
+  @doc """
+  The record of a record's page, and its database: `{database_page,
+  collection, record}`, or nil.
+  """
+  def record_of(%Page{record_of_id: nil}), do: nil
+
+  def record_of(%Page{record_of_id: id, record_id: record_id}) do
+    with %Page{} = database <- Pages.fetch(id),
+         %Cardbox.Collection{} = collection <- collection(database),
+         %Cardbox.Record{} = record <- Box.get(collection, record_id) do
+      {database, collection, record}
+    else
+      _ -> nil
+    end
+  end
+
+  @doc false
+  # A record's page renamed (Pages.update/3): its record takes the title.
+  def retitle_record(scope, %Page{} = page) do
+    with {_database, collection, record} <- record_of(page),
+         %Cardbox.Field{} = field <- Cardbox.Collection.title_field(collection),
+         false <- record.data[field.key] == page.title do
+      Box.update(collection, record.id, %{field.key => page.title}, actor: scope)
+    end
+
+    :ok
+  end
+
+  @doc false
+  # A record renamed (Notebook.Cardbox.after_update/4): its page takes the
+  # title.
+  def record_retitled(%Cardbox.Collection{owner_type: "page", owner_id: id} = collection, record) do
+    title = String.slice(record_title(collection, record), 0, 160)
+
+    with %Page{} = page <- record_page(%Page{id: to_integer(id)}, record.id),
+         false <- page.title == title,
+         {:ok, page} <- page |> Ecto.Changeset.change(title: title) |> Notebook.Repo.update() do
+      Pages.changed(page)
+    end
+
+    :ok
+  end
+
+  def record_retitled(_collection, _record), do: :ok
+
+  @doc false
+  # Records deleted: their pages go to the Archive, and come back with an
+  # undo (open_record/4 restores them).
+  def records_deleted(%Page{id: id}, record_ids) do
+    from(p in Page, where: p.record_of_id == ^id and p.record_id in ^record_ids)
+    |> Notebook.Repo.update_all(set: [archived_at: DateTime.utc_now(:second)])
+
+    :ok
   end
 
   @doc "Whether the scope may change the database: its page's editors."

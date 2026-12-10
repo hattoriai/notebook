@@ -1445,3 +1445,36 @@ input[type="checkbox"]:disabled { cursor: default; opacity: .55; }
 .site-image-actions { display: flex; gap: 16px; margin-top: 4px; }
 .site-image-actions label { cursor: pointer; }
 .site-image-actions .copy-action { font: 600 13px ui-sans-serif, system-ui, sans-serif; color: var(--muted); padding: 2px 0; } .site-image-actions .copy-action:hover { color: var(--accent); }
+
+/* A record's page, before it has one: the kinds it can be. */
+.record-back { display: inline-flex; align-items: center; gap: 6px; margin-top: 36px; color: var(--muted); font: 13px ui-sans-serif, system-ui, sans-serif; text-decoration: none; }
+.record-back:hover { color: var(--accent); }
+.record-new .page-heading { padding-top: 20px; }
+.record-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 14px; }
+.record-kind { display: grid; justify-items: start; gap: 6px; padding: 18px; border: 1px solid var(--rule); border-radius: 10px; background: #fbf9f4; color: var(--ink); text-align: left; font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; cursor: pointer; transition: border-color .15s ease, transform .15s ease; }
+.record-kind:hover { border-color: var(--accent); transform: translateY(-1px); }
+.record-kind strong { font-size: 15px; }
+.record-kind span { color: var(--muted); }
+
+/* A record's page: its database and record above its title. */
+.record-of { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 22px; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 10px; background: #fbf9f4; font: 13px ui-sans-serif, system-ui, sans-serif; }
+.record-of-head { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.record-of-head a { color: var(--ink); font-weight: 600; text-decoration: none; }
+.record-of-head a:hover { color: var(--accent); }
+.record-fields { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; align-items: center; }
+.record-fields dt { color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.record-fields dd { margin: 0; min-height: 1.6em; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.record-fields input:not([type="checkbox"]), .record-fields select { min-width: 14rem; padding: 5px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; font: inherit; color: var(--ink); }
+.record-fields input:not([type="checkbox"]):hover, .record-fields select:hover { border-color: var(--rule); }
+.record-fields input:focus, .record-fields select:focus { outline: none; border-color: var(--accent); background: var(--paper); }
+.record-fields .record-empty { color: var(--muted); opacity: .7; }
+.record-choice { display: inline-flex; cursor: pointer; }
+.record-choice .cardbox-choice.is-off { opacity: .4; }
+.record-choice:hover .cardbox-choice.is-off { opacity: .75; }
+.record-choice input:focus-visible + .cardbox-choice { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A board card's Open: its record's page. */
+.cardbox-card .record-open { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; padding: 1px 6px; border-radius: 4px; color: var(--muted); font: 11px ui-sans-serif, system-ui, sans-serif; text-decoration: none; opacity: 0; transition: opacity .15s ease; }
+.cardbox-card:hover .record-open, .cardbox-card .record-open:focus-visible, .cardbox-card .record-open.has-page { opacity: 1; }
+.cardbox-card .record-open:hover { color: var(--accent); background: #ece7dc; }
+.database-day-list a { color: var(--ink); text-decoration: none; }
+.database-day-list a:hover { color: var(--accent); }

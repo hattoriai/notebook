@@ -27,9 +27,13 @@ defmodule Notebook.Cardbox do
 
   # A bill paid that repeats comes back on its rule's next day, with the
   # update (Notebook.Cardbox.Repeat).
+  # A record renamed renames its page (Notebook.Databases.record_retitled/2).
   @impl Cardbox
-  def after_update(collection, before, record, changed),
-    do: {:ok, Repeat.next(collection, before, record, changed)}
+  def after_update(collection, before, record, changed) do
+    title = Cardbox.Collection.title_field(collection)
+    if title && title.key in changed, do: Notebook.Databases.record_retitled(collection, record)
+    {:ok, Repeat.next(collection, before, record, changed)}
+  end
 
   defp editable?(scope, id) do
     case Pages.fetch(to_id(id)) do

@@ -449,14 +449,20 @@ defmodule Notebook.Spaces do
   @doc """
   A space's folders and pages as one ordered tree (`Narabe.Ecto.Mixed`):
   its folders (two levels deep at most) and its pages that are not
-  archived, each sibling list in the order people put it in.
+  archived, each sibling list in the order people put it in. A record's
+  page is in its record, not here.
   """
   def order(%Space{id: id}) do
     Mixed.new(
       [
         folder: [from: where(Folder, space_id: ^id), parent: :parent_id],
         page: [
-          from: where(Page, [p], p.space_id == ^id and is_nil(p.archived_at)),
+          from:
+            where(
+              Page,
+              [p],
+              p.space_id == ^id and is_nil(p.archived_at) and is_nil(p.record_of_id)
+            ),
           parent: :folder_id
         ]
       ],

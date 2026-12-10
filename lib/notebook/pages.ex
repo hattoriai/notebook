@@ -93,14 +93,17 @@ defmodule Notebook.Pages do
   Makes a page with the scope's person as its author, in the space of
   `"space_id"` (General when not given) and the folder of `"folder_id"`.
   The space's editors may.
+
+  With `record_of: {database_page, record_id}`, it is that record's page:
+  the database's editors may (`Notebook.Databases.open_record/4`).
   """
-  def create(%Scope{user: user} = scope, attrs) do
+  def create(%Scope{user: user} = scope, attrs, opts \\ []) do
     attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
 
     with {:ok, space} <- space_of(attrs["space_id"]),
          {:ok, folder_id} <- folder_in(attrs["folder_id"], space),
-         :ok <- Permissions.authorize(scope, :edit, space),
-         {:ok, page} <- insert(scope, user, space, folder_id, attrs) do
+         :ok <- authorize_create(scope, space, opts[:record_of]),
+         {:ok, page} <- insert(scope, user, space, folder_id, attrs, opts[:record_of]) do
       Spaces.tree_changed()
       Notebook.Notifications.remind(page)
       # The bots that take new pages look at it, unless a bot made it.
@@ -109,11 +112,30 @@ defmodule Notebook.Pages do
     end
   end
 
+  # A record's page is its database's editors' to make; any other, its
+  # space's editors'.
+  defp authorize_create(scope, space, nil), do: Permissions.authorize(scope, :edit, space)
+
+  defp authorize_create(scope, _space, {%Page{} = database, _record_id}),
+    do: Permissions.authorize(scope, :edit, database)
+
   # The page, and a database's collection with it, in one transaction.
-  defp insert(scope, user, space, folder_id, attrs) do
+  defp insert(scope, user, space, folder_id, attrs, record_of) do
+    {record_of_id, record_id} =
+      case record_of do
+        {%Page{id: id}, record_id} -> {id, record_id}
+        nil -> {nil, nil}
+      end
+
     Repo.transact(fn ->
       with {:ok, page} <-
-             %Page{author_id: user.id, space_id: space.id, folder_id: folder_id}
+             %Page{
+               author_id: user.id,
+               space_id: space.id,
+               folder_id: folder_id,
+               record_of_id: record_of_id,
+               record_id: record_id
+             }
              |> Page.changeset(attrs)
              |> with_slug()
              |> Mixed.put_position(Repo, Spaces.order(space))
@@ -169,6 +191,10 @@ defmodule Notebook.Pages do
     with :ok <- Permissions.authorize(scope, :edit, page),
          {:ok, updated} <- page |> Page.changeset(attrs) |> Repo.update() do
       if updated.title != page.title, do: Spaces.tree_changed()
+      # A record's page renamed renames its record.
+      if updated.title != page.title and page.record_of_id,
+        do: Notebook.Databases.retitle_record(scope, updated)
+
       Notebook.Notifications.dates_changed(page, updated)
       saved({:ok, updated})
       {:ok, Repo.preload(updated, [:author, :space, :folder], force: true)}
@@ -249,6 +275,11 @@ defmodule Notebook.Pages do
 
   defp saved(result), do: result
 
+  @doc false
+  # Tells a page's readers it changed, for a change made elsewhere (its
+  # record renamed).
+  def changed(%Page{} = page), do: saved({:ok, page})
+
   @doc "Archives a page: it leaves the sidebar and the lists, and keeps its words."
   def archive(scope, page), do: set_archived(scope, page, DateTime.utc_now(:second))
 
@@ -278,6 +309,11 @@ defmodule Notebook.Pages do
            |> Ecto.Changeset.change(space_id: space.id, folder_id: folder_id, position: nil)
            |> Mixed.put_position(Repo, Spaces.order(space))
            |> Repo.update() do
+      # A database's records' pages go with it.
+      Repo.update_all(from(p in Page, where: p.record_of_id == ^page.id),
+        set: [space_id: space.id, folder_id: folder_id]
+      )
+
       Spaces.tree_changed()
       {:ok, Repo.preload(page, [:author, :space, :folder], force: true)}
     end

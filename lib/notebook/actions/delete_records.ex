@@ -23,8 +23,11 @@ defmodule Notebook.Actions.DeleteRecords do
 
   @impl Issho.Action
   def run(%{page_id: id, ids: ids}, invocation) do
-    with {:ok, scope, _page, collection} <- Actions.database(id, invocation) do
-      Enum.reduce_while(ids, {:ok, []}, &delete(collection, &1, &2, scope))
+    with {:ok, scope, page, collection} <- Actions.database(id, invocation) do
+      result = Enum.reduce_while(ids, {:ok, []}, &delete(collection, &1, &2, scope))
+      # Their pages go to the Archive.
+      with {:ok, deleted} <- result, do: Notebook.Databases.records_deleted(page, deleted)
+      result
     end
   end
 
