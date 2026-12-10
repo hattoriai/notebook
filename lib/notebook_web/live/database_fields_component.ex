@@ -33,6 +33,7 @@ defmodule NotebookWeb.DatabaseFieldsComponent do
      |> assign_new(:form, fn -> nil end)
      |> assign_new(:choices, fn -> [] end)
      |> assign_new(:error, fn -> nil end)
+     |> assign_new(:targets, fn -> Databases.relation_targets(assigns.scope) end)
      |> keep_editing()}
   end
 
@@ -72,6 +73,7 @@ defmodule NotebookWeb.DatabaseFieldsComponent do
         params =
           %{"name" => field.name, "type" => field.type}
           |> Map.merge(Map.take(field.options, ~w(format currency)))
+          |> Map.put("multiple", to_string(field.options["multiple"] == true))
 
         {:noreply,
          assign(socket,
@@ -120,14 +122,14 @@ defmodule NotebookWeb.DatabaseFieldsComponent do
         {:edit, key} ->
           {Notebook.Actions.UpdateField,
            params
-           |> args(~w(name type format currency))
+           |> args(~w(name type format currency multiple related_page_id two_way))
            |> Map.merge(%{"page_id" => page_id, "field" => key})
            |> put_choices(params)}
 
         _new ->
           {Notebook.Actions.AddField,
            params
-           |> args(~w(format currency date done))
+           |> args(~w(format currency date done multiple related_page_id two_way))
            |> Map.merge(%{"page_id" => page_id, "name" => params["name"] || ""})
            |> Map.put("type", params["type"])
            |> put_choices(params)}
@@ -156,11 +158,25 @@ defmodule NotebookWeb.DatabaseFieldsComponent do
     end
   end
 
+  # The form's values the action takes: a box ticked or not a boolean; a
+  # person's and a relation's only for their type.
   defp args(params, keys) do
+    keys = keys -- not_of_type(params["type"])
+
     params
     |> Map.take(keys)
     |> Map.reject(fn {_key, value} -> value in [nil, ""] end)
+    |> Map.new(fn
+      {key, value} when value in ["true", "false"] -> {key, value == "true"}
+      {"related_page_id", id} -> {"related_page_id", String.to_integer(id)}
+      pair -> pair
+    end)
   end
+
+  # The values a field of the type does not take.
+  defp not_of_type("person"), do: ~w(related_page_id two_way)
+  defp not_of_type("relation"), do: ~w(multiple)
+  defp not_of_type(_type), do: ~w(multiple related_page_id two_way)
 
   # The options of a select, a multi-select or a status, without the blank ones.
   defp put_choices(args, %{"type" => type, "choices" => choices}) when type in @choice_types do
@@ -205,6 +221,9 @@ defmodule NotebookWeb.DatabaseFieldsComponent do
             <.icon name={type_icon(field.type)} class="size-4" />
             <span class="database-field-name">{field.name}</span>
             <span class="database-field-type">{type_name(field.type)}</span>
+            <span :if={field.type == "relation"} class="database-field-choices">
+              → {related_title(@targets, field)}
+            </span>
             <span :if={field.type in ~w(select multi_select status)} class="database-field-choices">
               <span
                 :for={choice <- Enum.take(Field.choices(field), 6)}
@@ -281,6 +300,37 @@ defmodule NotebookWeb.DatabaseFieldsComponent do
             maxlength="3"
             size="4"
           />
+          <label :if={@form[:type].value == "person"} class="database-check">
+            <input type="hidden" name="field[multiple]" value="false" />
+            <input
+              type="checkbox"
+              name="field[multiple]"
+              value="true"
+              checked={@form[:multiple].value in [true, "true"]}
+            /> Several people
+          </label>
+          <%= if @form[:type].value == "relation" and not relation?(@mode, @collection) do %>
+            <Erabi.Components.select
+              id="field-related"
+              name="field[related_page_id]"
+              value={@form[:related_page_id].value}
+              options={for {id, title, _collection} <- @targets, do: {title, to_string(id)}}
+              label="The database it links to"
+              placeholder="Links to…"
+            />
+            <label class="database-check">
+              <input type="hidden" name="field[two_way]" value="false" />
+              <input
+                type="checkbox"
+                name="field[two_way]"
+                value="true"
+                checked={@form[:two_way].value in [true, "true"]}
+              /> Show the links on that database too
+            </label>
+          <% end %>
+          <p :if={relation?(@mode, @collection)} class="field-hint">
+            Links to {related_title(@targets, Cardbox.Collection.field(@collection, elem(@mode, 1)))}.
+          </p>
           <%= if @form[:type].value == "repeat" and @mode == :new do %>
             <Erabi.Components.select
               id="field-date"
@@ -417,11 +467,27 @@ defmodule NotebookWeb.DatabaseFieldsComponent do
     "multi_select" => "hero-list-bullet",
     "status" => "hero-signal",
     "person" => "hero-user",
+    "relation" => "hero-arrows-right-left",
     "url" => "hero-link",
     "email" => "hero-at-symbol",
     "file" => "hero-paper-clip",
     "repeat" => "hero-arrow-path"
   }
+
+  # Whether the field edited is a relation already: it keeps what it links to.
+  defp relation?({:edit, key}, collection),
+    do: match?(%Field{type: "relation"}, Cardbox.Collection.field(collection, key))
+
+  defp relation?(_mode, _collection), do: false
+
+  # The title of the database a relation links to, if the person reads it.
+  defp related_title(targets, %Field{options: %{"collection_id" => id}}) do
+    Enum.find_value(targets, "a database you cannot open", fn {_page, title, collection} ->
+      if collection == id, do: title
+    end)
+  end
+
+  defp related_title(_targets, _field), do: "a database"
 
   @doc "The icon of a type of field."
   def type_icon(type), do: Map.get(@icons, type, "hero-square-3-stack-3d")

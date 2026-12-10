@@ -10,7 +10,8 @@ defmodule NotebookWeb.RecordFieldsComponent do
   """
   use NotebookWeb, :live_component
 
-  alias Cardbox.{Field, Type}
+  alias Cardbox.{Card, Field, Type}
+  alias Notebook.Cardbox.People
   alias Notebook.Databases
 
   @doc "Reads the record again (someone changed it)."
@@ -29,6 +30,7 @@ defmodule NotebookWeb.RecordFieldsComponent do
           database: database,
           collection: collection,
           record: record,
+          titles: Card.titles(People, collection, [record]),
           people: Databases.people(database),
           can_edit?: Databases.editable?(socket.assigns.scope, database)
         )
@@ -68,7 +70,8 @@ defmodule NotebookWeb.RecordFieldsComponent do
   defp value(_field, value) when value in [nil, ""], do: nil
   defp value(%Field{type: "checkbox"}, value), do: value == "true"
 
-  defp value(%Field{type: "multi_select"}, values) when is_list(values) do
+  defp value(%Field{type: type}, values)
+       when type in ~w(multi_select person relation) and is_list(values) do
     case Enum.reject(values, &(&1 == "")) do
       [] -> nil
       ids -> ids
@@ -86,7 +89,8 @@ defmodule NotebookWeb.RecordFieldsComponent do
 
   # The fields the panel changes; the others it shows.
   defp editable?(%Field{type: type}),
-    do: type in ~w(text url email phone number checkbox date select status multi_select person)
+    do:
+      type in ~w(text url email phone number checkbox date select status multi_select person relation)
 
   defp time?(%Field{options: options}), do: options["time"] == true
 
@@ -102,7 +106,7 @@ defmodule NotebookWeb.RecordFieldsComponent do
         <.form for={%{}} as={:record} id="record-fields-form" phx-change="change" phx-target={@myself}>
           <dl class="record-fields">
             <%= for field <- @collection.fields, not Type.system?(field.type) do %>
-              <dt>
+              <dt id={"record-label-#{field.key}"}>
                 <.icon
                   name={NotebookWeb.DatabaseFieldsComponent.type_icon(field.type)}
                   class="size-4"
@@ -115,6 +119,8 @@ defmodule NotebookWeb.RecordFieldsComponent do
                   field={field}
                   value={@record.data[field.key]}
                   people={@people}
+                  titles={@titles}
+                  scope={@scope}
                 />
                 <.field_value
                   :if={not @can_edit? or not editable?(field)}
@@ -122,6 +128,7 @@ defmodule NotebookWeb.RecordFieldsComponent do
                   record={@record}
                   collection={@collection}
                   people={@people}
+                  titles={@titles}
                 />
               </dd>
             <% end %>
@@ -136,6 +143,8 @@ defmodule NotebookWeb.RecordFieldsComponent do
   attr :field, Field, required: true
   attr :value, :any, default: nil
   attr :people, :list, required: true
+  attr :titles, :map, default: %{}
+  attr :scope, :any, default: nil
 
   defp field_input(%{field: %Field{type: "checkbox"}} = assigns) do
     ~H"""
@@ -186,6 +195,48 @@ defmodule NotebookWeb.RecordFieldsComponent do
       </span>
     </label>
     <span :if={Field.choices(@field) == []} class="record-empty">No options yet</span>
+    """
+  end
+
+  # Several people: each to tick, as a multi-select's choices.
+  defp field_input(%{field: %Field{type: "person", options: %{"multiple" => true}}} = assigns) do
+    assigns = assign(assigns, :chosen, List.wrap(assigns.value))
+
+    ~H"""
+    <input type="hidden" name={"record[#{@field.key}][]"} value="" />
+    <label :for={person <- @people} class="record-choice">
+      <input
+        type="checkbox"
+        name={"record[#{@field.key}][]"}
+        value={person.id}
+        checked={person.id in @chosen}
+        class="sr-only"
+      />
+      <span class={["cardbox-choice", person.id not in @chosen && "is-off"]}>{person.name}</span>
+    </label>
+    <span :if={@people == []} class="record-empty">No one to pick</span>
+    """
+  end
+
+  # The records it links to, and a search of its database for others
+  # (Cardbox's picker: one linked changes the form, as a box ticked).
+  defp field_input(%{field: %Field{type: "relation"}} = assigns) do
+    ids = List.wrap(assigns.value)
+
+    assigns =
+      assign(assigns, :linked, Enum.map(ids, &{&1, Map.get(assigns.titles, &1, "##{&1}")}))
+
+    ~H"""
+    <.live_component
+      module={Cardbox.RelationPicker}
+      id={"record-relation-#{@field.key}"}
+      cardbox={People}
+      actor={@scope}
+      field={@field}
+      name={"record[#{@field.key}]"}
+      linked={@linked}
+      label_id={"record-label-#{@field.key}"}
+    />
     """
   end
 
@@ -251,6 +302,7 @@ defmodule NotebookWeb.RecordFieldsComponent do
   attr :record, :any, required: true
   attr :collection, :any, required: true
   attr :people, :list, required: true
+  attr :titles, :map, default: %{}
 
   defp field_value(%{field: %Field{type: "file"}} = assigns) do
     assigns = assign(assigns, files: assigns.record.data[assigns.field.key] || [])
@@ -286,10 +338,7 @@ defmodule NotebookWeb.RecordFieldsComponent do
   end
 
   defp field_value(assigns) do
-    assigns =
-      assign(assigns,
-        text: text(assigns.field, assigns.record, assigns.collection, assigns.people)
-      )
+    assigns = assign(assigns, text: text(assigns))
 
     ~H"""
     <span :if={@text not in [nil, ""]}>{@text}</span>
@@ -297,36 +346,18 @@ defmodule NotebookWeb.RecordFieldsComponent do
     """
   end
 
-  # A value as words: a person by name, a box ticked or not, the others
-  # as the record's map has them.
-  defp text(%Field{type: "person"} = field, record, _collection, people) do
-    id = record.data[field.key]
-    Enum.find_value(people, id, &(&1.id == id && &1.name))
-  end
-
-  defp text(%Field{type: "checkbox"} = field, record, _collection, _people),
+  # A value as words: a box ticked or not, the others as a card has them
+  # (people by name, a relation's titles, a number in its unit).
+  defp text(%{field: %Field{type: "checkbox"} = field, record: record}),
     do: if(record.data[field.key], do: "Yes", else: "No")
 
-  defp text(%Field{type: "number"} = field, record, _collection, _people) do
-    case record.data[field.key] do
-      n when is_number(n) ->
-        case unit(field) do
-          nil -> grouped(n)
-          "%" -> grouped(n) <> "%"
-          code -> grouped(n) <> " " <> code
-        end
-
-      _other ->
-        nil
-    end
-  end
-
-  defp text(field, record, collection, _people) do
-    case Cardbox.Record.to_map(record, collection)[field.name] do
-      value when is_binary(value) or is_number(value) -> to_string(value)
-      nil -> nil
-      value when is_list(value) -> Enum.map_join(value, ", ", &to_string/1)
-      value -> inspect(value)
+  defp text(%{field: field, record: record, collection: collection} = assigns) do
+    case Card.values(collection, [field.key], record,
+           people: assigns.people,
+           titles: assigns.titles
+         ) do
+      [{_field, text}] -> text
+      [] -> nil
     end
   end
 
@@ -335,22 +366,4 @@ defmodule NotebookWeb.RecordFieldsComponent do
   defp unit(%Field{options: %{"format" => "percent"}}), do: "%"
   defp unit(%Field{options: %{"format" => "currency", "currency" => code}}), do: code
   defp unit(_field), do: nil
-
-  # A number with its thousands apart: 380000 is 380,000.
-  defp grouped(n) do
-    [int | frac] = n |> to_string() |> String.split(".", parts: 2)
-
-    {sign, int} =
-      if String.starts_with?(int, "-"), do: {"-", String.slice(int, 1..-1//1)}, else: {"", int}
-
-    int =
-      int
-      |> String.reverse()
-      |> String.graphemes()
-      |> Enum.chunk_every(3)
-      |> Enum.map_join(",", &Enum.join/1)
-      |> String.reverse()
-
-    Enum.join([sign <> int | frac], ".")
-  end
 end

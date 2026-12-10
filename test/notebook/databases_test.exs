@@ -6,7 +6,7 @@ defmodule Notebook.DatabasesTest do
 
   alias Issho.Tool.Context
   alias Notebook.Accounts.Scope
-  alias Notebook.Actions.{AddRecords, CreatePage, UpdateRecords}
+  alias Notebook.Actions.{AddField, AddRecords, CreatePage, UpdateRecords}
   alias Notebook.Cardbox, as: Box
   alias Notebook.{Databases, Pages, Spaces}
   alias Notebook.Tools.{ListPages, ReadDatabase}
@@ -115,6 +115,127 @@ defmodule Notebook.DatabasesTest do
                %{id: "user:#{yuki.id}", name: "Yuki Hattori"}
              ] ==
                Databases.people(page)
+    end
+  end
+
+  describe "relations and several people" do
+    setup %{scope: scope, page: page} do
+      {:ok, clients} =
+        Pages.create(scope, %{
+          "title" => "Clients",
+          "kind" => "database",
+          "space_id" => page.space_id
+        })
+
+      %{clients: clients}
+    end
+
+    test "a relation links to a database the person reads; two-way, one they edit", %{
+      scope: scope,
+      yuki: yuki,
+      page: page,
+      collection: collection,
+      clients: clients
+    } do
+      targets = Databases.relation_targets(scope)
+      assert {clients.id, "Clients", Databases.collection(clients).id} in targets
+      assert Enum.any?(targets, &(elem(&1, 0) == page.id))
+
+      {:ok, collection} =
+        Databases.add_field(scope, collection, %{
+          "name" => "Client",
+          "type" => "relation",
+          "related_page_id" => to_string(clients.id),
+          "two_way" => "true"
+        })
+
+      assert %{type: "relation", options: %{"two_way" => true}} =
+               Cardbox.Collection.field(collection, "Client")
+
+      assert Cardbox.Collection.field(Databases.collection(clients), "Commissions")
+
+      # Yuki's own database: Hanzo may not open it, then reads but not edits it.
+      yuki_scope = Scope.for_user(yuki)
+      {:ok, dojo} = Spaces.create_team(yuki_scope, %{name: "The dojo"})
+
+      {:ok, students} =
+        Pages.create(yuki_scope, %{
+          "title" => "Students",
+          "kind" => "database",
+          "space_id" => dojo.id
+        })
+
+      relation = fn two_way ->
+        %{
+          "name" => "Student #{two_way}",
+          "type" => "relation",
+          "related_page_id" => students.id,
+          "two_way" => two_way
+        }
+      end
+
+      refute Enum.any?(Databases.relation_targets(scope), &(elem(&1, 0) == students.id))
+
+      assert {:error, "A relation links to a database: pick one you can open."} =
+               Databases.add_field(scope, collection, relation.(false))
+
+      {:ok, _} = Spaces.add_member(yuki_scope, dojo, scope.user, "viewer")
+
+      assert {:ok, _} = Databases.add_field(scope, collection, relation.(false))
+
+      assert {:error, %Cardbox.Error{reason: :unauthorized}} =
+               Databases.add_field(scope, collection, relation.(true))
+
+      refute Cardbox.Collection.field(Databases.collection(students), "Commissions")
+    end
+
+    test "an agent adds a relation by the page it links to", %{
+      hanzo: hanzo,
+      page: page,
+      clients: clients
+    } do
+      assert {:ok, _} =
+               AddField.call(
+                 %{
+                   page_id: page.id,
+                   name: "Client",
+                   type: "relation",
+                   related_page_id: clients.id
+                 },
+                 ctx(hanzo)
+               )
+
+      field = Cardbox.Collection.field(Databases.collection(page), "Client")
+      assert field.options["collection_id"] == Databases.collection(clients).id
+    end
+
+    test "a person field takes several people, and keeps the one it had", %{
+      scope: scope,
+      hanzo: hanzo,
+      yuki: yuki,
+      collection: collection
+    } do
+      {:ok, collection} =
+        Databases.add_field(scope, collection, %{
+          "name" => "Smiths",
+          "type" => "person",
+          "multiple" => "true"
+        })
+
+      assert Cardbox.Collection.field(collection, "Smiths").options["multiple"]
+
+      {:ok, collection} =
+        Databases.update_field(scope, collection, "Owner", %{"multiple" => true})
+
+      {:ok, [_rain, tanto]} = Box.list(collection)
+      assert tanto.data["owner"] == ["user:#{hanzo.id}"]
+
+      {:ok, tanto} =
+        Box.update(collection, tanto.id, %{"Owner" => ["user:#{hanzo.id}", "user:#{yuki.id}"]},
+          actor: scope
+        )
+
+      assert length(tanto.data["owner"]) == 2
     end
   end
 

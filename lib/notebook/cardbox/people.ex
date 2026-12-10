@@ -25,6 +25,7 @@ defmodule Notebook.Cardbox.People do
   defdelegate count(collection, query \\ nil, opts \\ []), to: Box
   defdelegate group(collection, query \\ nil, opts), to: Box
   defdelegate titles(collection_id, ids), to: Box
+  defdelegate get_collection(id), to: Box
   defdelegate get_view(collection, id), to: Box
   defdelegate update_view(collection, view, attrs, opts \\ []), to: Box
 

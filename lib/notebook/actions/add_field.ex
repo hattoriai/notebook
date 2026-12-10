@@ -6,7 +6,9 @@ defmodule Notebook.Actions.AddField do
     Adds a field to a database page, as the person you work for (they edit
     the page): its name, and its type; a number's format (and a currency's
     code), a repeat's date and done fields (their keys, the page's own
-    unless given), the choices of a select, a multi-select or a status
+    unless given), whether a person field takes several people, the
+    database page a relation links to (its records are linked by id, and
+    two_way gives that database a field of the links back), the choices of a select, a multi-select or a status
     (each a name, and maybe its color and status group: todo, doing, done).
     """
 
@@ -24,6 +26,16 @@ defmodule Notebook.Actions.AddField do
   )
 
   arg(:currency, :string, max_length: 3, description: ~s(A currency's code, "JPY"))
+  arg(:multiple, :boolean, description: "A person field of several people")
+
+  arg(:related_page_id, :integer,
+    description: "The database page a relation links to, as list_pages gives it"
+  )
+
+  arg(:two_way, :boolean,
+    description: "A relation that gives its database a field of the links back"
+  )
+
   arg(:date, :string, max_length: 60, description: "A repeat's date field")
   arg(:done, :string, max_length: 60, description: "A repeat's done field")
 
@@ -48,7 +60,18 @@ defmodule Notebook.Actions.AddField do
   def run(%{page_id: id} = args, invocation) do
     params =
       for {key, value} <-
-            Map.take(args, [:name, :type, :format, :currency, :date, :done, :choices]),
+            Map.take(args, [
+              :name,
+              :type,
+              :format,
+              :currency,
+              :date,
+              :done,
+              :choices,
+              :multiple,
+              :related_page_id,
+              :two_way
+            ]),
           into: %{},
           do: {to_string(key), value}
 

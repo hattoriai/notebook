@@ -39,6 +39,7 @@ defmodule Notebook.Databases do
     {"multi_select", "Multi-select"},
     {"status", "Status"},
     {"person", "Person"},
+    {"relation", "Relation"},
     {"url", "Link"},
     {"email", "Email"},
     {"file", "Files"},
@@ -142,6 +143,25 @@ defmodule Notebook.Databases do
     |> Enum.map(&%{id: "user:#{&1.user.id}", name: &1.user.name})
   end
 
+  @doc """
+  The databases a relation may link to: those the scope reads, as
+  `{page_id, title, collection_id}`.
+  """
+  def relation_targets(scope) do
+    pages = for %Page{kind: "database"} = page <- Pages.list(scope), do: page
+    owners = Enum.map(pages, &to_string(&1.id))
+
+    collections =
+      from(c in Cardbox.Collection,
+        where: c.owner_type == "page" and c.owner_id in ^owners,
+        select: {c.owner_id, c.id}
+      )
+      |> Notebook.Repo.all()
+      |> Map.new()
+
+    for page <- pages, id = collections[to_string(page.id)], do: {page.id, page.title, id}
+  end
+
   @doc "Who \"me\" is in a query: the scope's person."
   def me(%Scope{user: %User{id: id}}), do: "user:#{id}"
 
@@ -214,14 +234,38 @@ defmodule Notebook.Databases do
   Adds a field: the page's editors may. A number takes its `format`, and
   a `currency` (`"EUR"`) as money; a repeat its `date` and `done` fields
   (by key), else the database's first date and its first status or
-  checkbox.
+  checkbox; a person `multiple` for several people; a relation the
+  database page it links to (`related_page_id`, one the scope reads),
+  and `two_way` for a field of the links back there too (the scope edits
+  that page as well).
   """
   def add_field(scope, collection, %{"name" => name, "type" => type} = params) do
-    Box.add_field(
-      collection,
-      %{name: name, type: type, options: options(collection, type, params)},
-      actor: scope
-    )
+    with {:ok, options} <- new_field_options(scope, collection, type, params) do
+      Box.add_field(collection, %{name: name, type: type, options: options}, actor: scope)
+    end
+  end
+
+  defp new_field_options(scope, _collection, "relation", params) do
+    case related(scope, params["related_page_id"]) do
+      nil ->
+        {:error, "A relation links to a database: pick one you can open."}
+
+      related ->
+        {:ok, %{collection_id: related.id, two_way: params["two_way"] in [true, "true"]}}
+    end
+  end
+
+  defp new_field_options(_scope, collection, type, params),
+    do: {:ok, options(collection, type, params)}
+
+  # The collection of a database page the scope reads.
+  defp related(_scope, id) when id in [nil, ""], do: nil
+
+  defp related(scope, id) do
+    case Pages.get(scope, to_integer(id)) do
+      %Page{kind: "database"} = page -> collection(page)
+      _other -> nil
+    end
   end
 
   defp options(_collection, type, params) when type in ~w(select multi_select),
@@ -242,6 +286,10 @@ defmodule Notebook.Databases do
     end
   end
 
+  defp options(_collection, "person", params) do
+    if params["multiple"] in [true, "true"], do: %{multiple: true}, else: %{}
+  end
+
   defp options(collection, "repeat", params) do
     %{
       date: present(params["date"]) || key_of(field_of(collection, ~w(date))),
@@ -254,9 +302,12 @@ defmodule Notebook.Databases do
   @doc """
   Changes a field: the page's editors may. Its `name`, its `type` (its
   values converted, `Cardbox.update_field/4`), a number's `format` and
-  `currency`, and the `choices` of a select, a multi-select or a status
-  (each a name, and maybe its id, color and group: a choice given by its
-  id is renamed, one left out is removed from the records that had it).
+  `currency`, a person's `multiple`, and the `choices` of a select, a
+  multi-select or a status (each a name, and maybe its id, color and
+  group: a choice given by its id is renamed, one left out is removed
+  from the records that had it). A field that becomes a relation takes
+  its `related_page_id` and `two_way`, as a new one; a relation keeps
+  the database it links to.
   """
   def update_field(scope, collection, field_ref, params) do
     case Cardbox.Collection.field(collection, field_ref) do
@@ -266,32 +317,29 @@ defmodule Notebook.Databases do
       field ->
         type = present(params["type"]) || field.type
         attrs = %{name: present(params["name"]) || field.name, type: type}
-        attrs = put_options(attrs, collection, field, type, params)
-        Box.update_field(collection, field.key, attrs, actor: scope)
+
+        with {:ok, attrs} <- put_relation(scope, attrs, collection, field, type, params) do
+          attrs = put_options(attrs, collection, field, type, params)
+          Box.update_field(collection, field.key, attrs, actor: scope)
+        end
     end
   end
+
+  defp put_relation(scope, attrs, collection, %{type: old}, "relation", params)
+       when old != "relation" do
+    with {:ok, options} <- new_field_options(scope, collection, "relation", params),
+         do: {:ok, Map.put(attrs, :options, options)}
+  end
+
+  defp put_relation(_scope, attrs, _collection, _field, _type, _params), do: {:ok, attrs}
 
   # The options a change gives: a field that keeps its type keeps those it
   # is not given; a new type's are made as a new field's.
   defp put_options(attrs, collection, %{type: type} = field, type, params) do
-    given =
-      case type do
-        t when t in ~w(select multi_select status) ->
-          case choices(params["choices"]) do
-            nil -> %{}
-            choices -> %{"choices" => choices}
-          end
-
-        "number" ->
-          if present(params["format"]),
-            do: stringify(options(collection, "number", params)),
-            else: %{}
-
-        _ ->
-          %{}
-      end
-
-    if given == %{}, do: attrs, else: Map.put(attrs, :options, Map.merge(field.options, given))
+    case given_options(collection, type, params) do
+      given when given == %{} -> attrs
+      given -> Map.put(attrs, :options, Map.merge(field.options, given))
+    end
   end
 
   # A field that becomes a select, a multi-select or a status with no
@@ -307,6 +355,25 @@ defmodule Notebook.Databases do
       options -> Map.put(attrs, :options, options)
     end
   end
+
+  # The options a field that keeps its type is given.
+  defp given_options(_collection, type, params) when type in ~w(select multi_select status) do
+    case choices(params["choices"]) do
+      nil -> %{}
+      choices -> %{"choices" => choices}
+    end
+  end
+
+  defp given_options(collection, "number", params) do
+    if present(params["format"]),
+      do: stringify(options(collection, "number", params)),
+      else: %{}
+  end
+
+  defp given_options(_collection, "person", %{"multiple" => multiple}),
+    do: %{"multiple" => multiple in [true, "true"]}
+
+  defp given_options(_collection, _type, _params), do: %{}
 
   defp stringify(map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
 

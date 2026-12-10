@@ -913,6 +913,18 @@ html[data-sidebar="hidden"] .sidebar-show { position: fixed; top: 88px; left: 14
 .cardbox-file + .cardbox-file { margin-left: 8px; }
 .cardbox-file:hover { text-decoration-color: currentColor; }
 .cardbox-repeat { font: 12px ui-sans-serif, system-ui, sans-serif; color: #6f6a60; }
+
+/* Cardbox's editors of cells of several values: a list to tick, and a
+   relation's search. */
+.cardbox-editor { display: flex; flex-direction: column; gap: 2px; min-width: 14rem; max-height: 18rem; overflow-y: auto; margin: 0; padding: 6px; border: 0; font: 13px ui-sans-serif, system-ui, sans-serif; }
+.cardbox-editor-option { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+.cardbox-editor-option:hover { background: #ece7dc; }
+.cardbox-editor-option input { accent-color: var(--accent); }
+.cardbox-editor-search { margin-top: 6px; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: #fff; font: inherit; color: var(--ink); }
+.cardbox-editor-results { margin: 4px 0 0; padding: 0; list-style: none; }
+.cardbox-editor-results button { width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.cardbox-editor-results button:hover, .cardbox-editor-results button:focus-visible { background: #ece7dc; }
+.cardbox-editor-empty { margin: 4px 6px; color: var(--muted); }
 .database-attach input[type="file"] { font: 13px ui-sans-serif, system-ui, sans-serif; }
 
 /* A database's panels: its fields, a field's form, a view's settings. */
@@ -955,6 +967,8 @@ html[data-sidebar="hidden"] .sidebar-show { position: fixed; top: 88px; left: 14
 .database-checks { flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 0; border: 0; }
 .database-checks legend { float: left; margin-right: 12px; }
 .database-checks label { display: inline-flex; align-items: center; gap: 6px; }
+.database-check { display: inline-flex; align-items: center; gap: 8px; }
+.folder-form .database-check input { flex: none; min-width: 0; padding: 0; }
 
 /* A board's cards (Cardbox): the title, then a line of its fields. */
 .cardbox-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
@@ -1469,6 +1483,8 @@ input[type="checkbox"]:disabled { cursor: default; opacity: .55; }
 .record-fields input:focus, .record-fields select:focus { outline: none; border-color: var(--accent); background: var(--paper); }
 .record-fields .record-empty { color: var(--muted); opacity: .7; }
 .record-fields .record-unit { color: var(--muted); }
+.record-fields dt:has(+ dd .cardbox-relation-editor) { align-self: start; padding-top: 5px; }
+.record-fields .cardbox-relation-editor { min-width: 16rem; max-height: none; padding: 0; }
 .record-choice { display: inline-flex; cursor: pointer; }
 .record-choice .cardbox-choice.is-off { opacity: .4; }
 .record-choice:hover .cardbox-choice.is-off { opacity: .75; }

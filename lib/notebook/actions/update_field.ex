@@ -6,7 +6,8 @@ defmodule Notebook.Actions.UpdateField do
     Changes a field of a database page, as the person you work for (they
     edit the page): the field by its name or key, and what to change: its
     name, its type (its values are converted), a number's format (and a
-    currency's code), or the choices of a select, a multi-select or a
+    currency's code), whether a person field takes several people, the
+    database a field that becomes a relation links to, or the choices of a select, a multi-select or a
     status. Choices are all of the field's choices, in their order, each a
     name and maybe its id (to rename it), color and status group (todo,
     doing, done): a choice left out is removed from the records that had it.
@@ -30,6 +31,15 @@ defmodule Notebook.Actions.UpdateField do
   )
 
   arg(:currency, :string, max_length: 3, description: ~s(A currency's code, "JPY"))
+  arg(:multiple, :boolean, description: "A person field of several people")
+
+  arg(:related_page_id, :integer,
+    description: "The database page a field that becomes a relation links to"
+  )
+
+  arg(:two_way, :boolean,
+    description: "A field that becomes a relation gives its database a field of the links back"
+  )
 
   arg(
     :choices,
@@ -52,7 +62,17 @@ defmodule Notebook.Actions.UpdateField do
   @impl Issho.Action
   def run(%{page_id: id, field: field} = args, invocation) do
     params =
-      for {key, value} <- Map.take(args, [:name, :type, :format, :currency, :choices]),
+      for {key, value} <-
+            Map.take(args, [
+              :name,
+              :type,
+              :format,
+              :currency,
+              :choices,
+              :multiple,
+              :related_page_id,
+              :two_way
+            ]),
           into: %{},
           do: {to_string(key), value}
 
