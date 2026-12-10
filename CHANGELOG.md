@@ -60,7 +60,8 @@ to go back to it, give those secrets again.
   and a relation's links in their cells, as it edits a text.
 - A gallery view: a card for each record, its cover the first image of a
   file field (or a link field's image), with the fields you choose. Its
-  cards are small, medium or large, their covers cropped or whole.
+  cards are small, medium or large, their covers cropped or whole, and
+  wide, square or tall (as a book's, on narrower cards).
 - **Import**: a CSV file's rows become a database's records. Each column
   goes to a field of the same name, to a new field of the type its
   values suggest, or is left out; a day is read month first or day
