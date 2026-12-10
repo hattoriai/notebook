@@ -12,7 +12,7 @@ defmodule Notebook.Actions do
 
     * `RenamePage`, `DescribePage`, `SetDueDate`, `MovePage`, `ArchivePage`,
       `RestorePage`;
-    * a database page's: `AddRecords`, `UpdateRecords`, `DeleteRecords`,
+    * a database page's: `AddRecords`, `ImportRecords`, `UpdateRecords`, `DeleteRecords`,
       `MoveRecord`, `AddField`, `UpdateField`, `DeleteField`, `AddView`,
       `UpdateView`, `DeleteView`.
 
@@ -38,6 +38,7 @@ defmodule Notebook.Actions do
       __MODULE__.ArchivePage,
       __MODULE__.RestorePage,
       __MODULE__.AddRecords,
+      __MODULE__.ImportRecords,
       __MODULE__.UpdateRecords,
       __MODULE__.DeleteRecords,
       __MODULE__.MoveRecord,

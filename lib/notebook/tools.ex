@@ -70,7 +70,7 @@ defmodule Notebook.Tools do
             %{
               "page_id" => page.id,
               "tools" =>
-                "read_database, add_records, update_records, delete_records, move_record, add_field, add_view"
+                "read_database, add_records, import_records, update_records, delete_records, move_record, add_field, add_view"
             }
 
           _text ->

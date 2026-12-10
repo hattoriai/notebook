@@ -177,6 +177,91 @@ defmodule Notebook.Databases do
     for page <- pages, id = collections[to_string(page.id)], do: {page.id, page.title, id}
   end
 
+  # The types a column of a file becomes as a new field: those that need
+  # nothing more than their values.
+  @import_types ~w(text number checkbox date select multi_select status person url email)
+
+  @doc "The types of field a column of an imported file may become."
+  def import_types, do: for(t <- @field_types, elem(t, 0) in @import_types, do: t)
+
+  @doc """
+  What a file to import holds, before it is imported: its table (its
+  headers and rows), and what each column becomes (`Cardbox.Import`):
+  the field of its name, or a new field of the type its values have.
+  """
+  def import_preview(page, collection, csv, opts \\ []) do
+    opts = Keyword.put(opts, :people, import_people(page))
+
+    with {:ok, table} <- Cardbox.Import.read(csv, opts),
+         do: {:ok, %{table: table, columns: Cardbox.Import.columns(collection, table, opts)}}
+  end
+
+  @doc """
+  Imports a CSV file's records into a database page's collection, as the
+  scope (it edits the page): its columns as `import_preview/4` says, but
+  for those `columns` names (`column`), each to `skip`, a `field` of the
+  database (by name or key) or a new field's `type`. Gives the records,
+  the values left empty (`skipped`, `{row, column, why}`) and the names of
+  the fields added.
+  """
+  def import_csv(scope, page, collection, csv, columns, opts \\ []) do
+    with {:ok, %{table: table, columns: guessed}} <- import_preview(page, collection, csv, opts),
+         {:ok, columns} <- override(collection, guessed, columns),
+         {:ok, result} <-
+           Box.import_table(collection, table, columns,
+             actor: scope,
+             people: import_people(page),
+             date_order: opts[:date_order] || :mdy
+           ) do
+      added =
+        for f <- result.collection.fields,
+            !Cardbox.Collection.field(collection, f.key),
+            do: f.name
+
+      {:ok, %{records: result.records, skipped: result.skipped, fields: added}}
+    end
+  end
+
+  # The space's members, as an import finds them: by name or email.
+  defp import_people(%Page{space_id: space_id}) do
+    for member <- Spaces.members(%Notebook.Spaces.Space{id: space_id}),
+        do: %{id: "user:#{member.user.id}", name: member.user.name, email: member.user.email}
+  end
+
+  # The columns as the person says, over what their names and values say.
+  defp override(collection, columns, given) do
+    given = Map.new(given, &{String.downcase(to_string(stringify(&1)["column"])), stringify(&1)})
+
+    Enum.reduce_while(columns, {:ok, []}, fn column, {:ok, acc} ->
+      case column_as(collection, column, given[String.downcase(column["name"])]) do
+        {:ok, column} -> {:cont, {:ok, acc ++ [column]}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp column_as(_collection, column, nil), do: {:ok, column}
+  defp column_as(_collection, column, %{"skip" => true}), do: {:ok, %{column | "skip" => true}}
+
+  defp column_as(collection, column, %{"field" => ref}) when ref not in [nil, ""] do
+    case Cardbox.Collection.field(collection, ref) do
+      nil -> {:error, "The column #{column["name"]} names no field: #{ref}."}
+      field -> {:ok, %{column | "field" => field.key, "skip" => false}}
+    end
+  end
+
+  defp column_as(_collection, column, %{"type" => type}) when type in @import_types do
+    options = if type == column["type"], do: column["options"] || %{}, else: %{}
+
+    {:ok,
+     Map.merge(column, %{"field" => nil, "type" => type, "options" => options, "skip" => false})}
+  end
+
+  defp column_as(_collection, column, %{"type" => type}) when is_binary(type),
+    do: {:error, "The column #{column["name"]} cannot become a new #{type} field."}
+
+  defp column_as(_collection, column, _given), do: {:ok, column}
+
   @doc "Who \"me\" is in a query: the scope's person."
   def me(%Scope{user: %User{id: id}}), do: "user:#{id}"
 

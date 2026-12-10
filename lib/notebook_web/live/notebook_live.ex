@@ -972,6 +972,9 @@ defmodule NotebookWeb.NotebookLive do
               >
                 <.icon name="hero-adjustments-horizontal" class="size-4" /> Edit fields
               </button>
+              <button type="button" class="database-add" id="import-file" phx-click="db_import">
+                <.icon name="hero-arrow-up-tray" class="size-4" /> Import
+              </button>
               <button
                 :if={Databases.fields_of(@collection, ["file"]) != []}
                 type="button"
@@ -1017,6 +1020,14 @@ defmodule NotebookWeb.NotebookLive do
             <button class="button button-primary" type="submit">Attach</button>
             <button class="copy-action" type="button" phx-click="db_cancel_attach">Cancel</button>
           </.form>
+          <.live_component
+            :if={@can_edit?}
+            module={NotebookWeb.DatabaseImportComponent}
+            id="database-import"
+            page={@page}
+            collection={@collection}
+            scope={@current_scope}
+          />
           <.live_component
             :if={@can_edit?}
             module={NotebookWeb.DatabaseFieldsComponent}
@@ -2267,6 +2278,12 @@ defmodule NotebookWeb.NotebookLive do
   end
 
   # A database's fields (NotebookWeb.DatabaseFieldsComponent).
+  # A file's records imported (NotebookWeb.DatabaseImportComponent).
+  def handle_event("db_import", _params, socket) do
+    NotebookWeb.DatabaseImportComponent.open()
+    {:noreply, socket}
+  end
+
   def handle_event("db_new_field", _params, socket) do
     NotebookWeb.DatabaseFieldsComponent.open(:new)
     {:noreply, socket}

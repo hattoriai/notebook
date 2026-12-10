@@ -6,7 +6,7 @@ defmodule Notebook.DatabasesTest do
 
   alias Issho.Tool.Context
   alias Notebook.Accounts.Scope
-  alias Notebook.Actions.{AddField, AddRecords, CreatePage, UpdateRecords}
+  alias Notebook.Actions.{AddField, AddRecords, CreatePage, ImportRecords, UpdateRecords}
   alias Notebook.Cardbox, as: Box
   alias Notebook.{Databases, Pages, Spaces}
   alias Notebook.Tools.{ListPages, ReadDatabase}
@@ -236,6 +236,74 @@ defmodule Notebook.DatabasesTest do
         )
 
       assert length(tanto.data["owner"]) == 2
+    end
+  end
+
+  describe "an import" do
+    test "an agent imports a CSV file: fields by name, new ones by their values, what did not fit said",
+         %{hanzo: hanzo, page: page, collection: collection} do
+      csv = """
+      Name,Status,Owner,Price,Delivered,Notes
+      A tsuba,Done,Hattori Hanzo,"$1,200.50",Yes,Iron
+      A wakizashi,In progress,hattori@nowhere,cheap,No,Steel
+      """
+
+      assert {:ok, summary} =
+               ImportRecords.call(
+                 %{
+                   page_id: page.id,
+                   csv: csv,
+                   columns: [%{column: "Notes", skip: true}, %{column: "Price", type: "number"}]
+                 },
+                 ctx(hanzo)
+               )
+
+      assert %{"imported" => 2, "fields_added" => ["Price", "Delivered"], "left_empty_count" => 2} =
+               summary
+
+      assert [%{"row" => 2, "column" => "Owner"}, %{"row" => 2, "column" => "Price"}] =
+               Enum.sort_by(summary["left_empty"], & &1["column"])
+
+      collection = Box.get_collection!(collection.id)
+
+      assert %{type: "number"} = Cardbox.Collection.field(collection, "Price")
+
+      refute Cardbox.Collection.field(collection, "Notes")
+
+      {:ok, records} = Box.list(collection)
+      tsuba = Enum.find(records, &(&1.data["name"] == "A tsuba"))
+      assert %{"price" => 1200.5, "delivered" => true, "status" => "done"} = tsuba.data
+      assert tsuba.data["owner"] == "user:#{hanzo.id}"
+    end
+
+    test "a column becomes the field or the type the person says, or the import is refused", %{
+      scope: scope,
+      page: page,
+      collection: collection
+    } do
+      csv = "Title,Kind\nA kozuka,Knife\n"
+
+      assert {:error, "The column Title names no field: Nope."} =
+               Databases.import_csv(scope, page, collection, csv, [
+                 %{"column" => "Title", "field" => "Nope"}
+               ])
+
+      assert {:error, "The column Kind cannot become a new relation field."} =
+               Databases.import_csv(scope, page, collection, csv, [
+                 %{"column" => "Kind", "type" => "relation"}
+               ])
+
+      assert {:ok, %{records: [record], fields: ["Kind"]}} =
+               Databases.import_csv(scope, page, collection, csv, [
+                 %{"column" => "title", "field" => "Name"},
+                 %{"column" => "Kind", "type" => "select"}
+               ])
+
+      collection = Box.get_collection!(collection.id)
+      kind = Cardbox.Collection.field(collection, "Kind")
+      assert kind.type == "select"
+      assert [%{"name" => "Knife"}] = Cardbox.Field.choices(kind)
+      assert record.data["name"] == "A kozuka"
     end
   end
 

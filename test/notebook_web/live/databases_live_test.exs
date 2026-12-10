@@ -140,6 +140,54 @@ defmodule NotebookWeb.DatabasesLiveTest do
     assert has_element?(view, ".database-gallery[data-size='small']")
   end
 
+  test "its editors import a CSV file: what its columns become, then what did not fit", %{
+    conn: conn,
+    hanzo: hanzo,
+    yuki: yuki,
+    page: page,
+    collection: collection
+  } do
+    {:ok, view, _html} = live(log_in_user(conn, hanzo), ~p"/pages/#{page}")
+    {:ok, other, _html} = live(log_in_user(build_conn(), yuki), ~p"/pages/#{page}")
+    refute has_element?(other, "#import-file")
+
+    view |> element("#import-file") |> render_click()
+
+    csv = "Name,Status,Weight,Smith\nA kogatana,Done,120,Masamune\nA yari,Asked,heavy,Muramasa\n"
+
+    file =
+      file_input(view, "#import-upload-form", :csv, [
+        %{name: "blades.csv", content: csv, type: "text/csv"}
+      ])
+
+    render_upload(file, "blades.csv")
+
+    # Name and Status are fields of the database; Weight and Smith new ones.
+    assert has_element?(view, "#import-column-0 option[selected]", "Name")
+    assert has_element?(view, "#import-column-2 option[selected]", "A new field")
+    assert has_element?(view, "#import-column-3 option[selected]", "A new field")
+
+    # The person says: Weight a number, Smith left out.
+    view
+    |> form("#import-form",
+      import: %{columns: %{"2" => %{as: "new", type: "number"}, "3" => %{as: "skip"}}}
+    )
+    |> render_change()
+
+    view |> form("#import-form") |> render_submit()
+
+    assert render(element(view, "#import-result")) =~
+             "Imported 2 records, with the new fields Weight"
+
+    assert render(element(view, "#import-result")) =~ "Row 2, Weight"
+
+    collection = Box.get_collection!(collection.id)
+    assert Cardbox.Collection.field(collection, "Weight").type == "number"
+    refute Cardbox.Collection.field(collection, "Smith")
+    {:ok, records} = Box.list(collection)
+    assert Enum.any?(records, &(&1.data["name"] == "A kogatana" and &1.data["weight"] == 120))
+  end
+
   test "a commenter reads the database and changes nothing", %{yuki: yuki, conn: conn, page: page} do
     {:ok, view, html} = live(log_in_user(conn, yuki), ~p"/pages/#{page}")
     assert html =~ "The rain blade"

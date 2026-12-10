@@ -1508,3 +1508,19 @@ input[type="checkbox"]:disabled { cursor: default; opacity: .55; }
 .cardbox-card .record-open:hover { color: var(--accent); background: #ece7dc; }
 .database-day-list a { color: var(--ink); text-decoration: none; }
 .database-day-list a:hover { color: var(--accent); }
+
+/* A database's import: the file, what its columns become, its first rows. */
+.database-import-drop { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 12px 0 4px; padding: 26px; border: 1px dashed var(--rule); border-radius: 8px; background: #fbf9f4; color: var(--muted); cursor: pointer; }
+.database-import-drop:hover, .database-import-drop:focus-within { border-color: var(--accent); color: var(--ink); }
+.database-import-columns { width: 100%; margin: 10px 0 14px; border-collapse: collapse; font-size: .95rem; }
+.database-import-columns th, .database-import-columns td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: middle; }
+.database-import-columns thead th { color: var(--muted); font-weight: 400; font-size: .85rem; }
+.database-import-columns td select { margin-right: 6px; padding: 4px 6px; border: 1px solid var(--rule); border-radius: 6px; background: #fbf9f4; font: inherit; }
+.database-import-samples { max-width: 22rem; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.database-import-preview { max-height: 14rem; margin: 14px 0 0; overflow: auto; border: 1px solid var(--rule); border-radius: 6px; }
+.database-import-preview table { border-collapse: collapse; font: 12px/1.5 ui-sans-serif, system-ui, sans-serif; }
+.database-import-preview th, .database-import-preview td { padding: 4px 10px; border-bottom: 1px solid var(--rule); text-align: left; white-space: nowrap; }
+.database-import-preview th { position: sticky; top: 0; background: #f2eee5; font-weight: 500; }
+.database-import-skipped ul { max-height: 10rem; margin: 6px 0 0; padding-left: 18px; overflow: auto; color: var(--muted); font-size: .9rem; }
+.database-import .field-hint { margin: 4px 0 8px; }
+#import-result > p { margin: 10px 0 4px; }
