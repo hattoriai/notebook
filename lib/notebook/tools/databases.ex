@@ -135,7 +135,7 @@ defmodule Notebook.Tools.ReadDatabase do
     description: """
     A database page's fields (each one's key, name, type, choices and the
     operators it filters by), its views, the people a person field takes,
-    and its records: those of a view when you name one, or all of them,
+    its templates (for add_record_from_template), and its records: those of a view when you name one, or all of them,
     filtered when you give a filter. A record's values are by field name;
     a person is their id (`user:7`), a choice its name, a day
     `2026-10-25`, a file field its files (each its name, url and type),
@@ -192,6 +192,11 @@ defmodule Notebook.Tools.ReadDatabase do
              }
            ),
          "people" => Databases.people(page),
+         "templates" =>
+           for(
+             template <- Databases.templates(page),
+             do: %{"id" => template.id, "title" => template.title, "kind" => template.kind}
+           ),
          "records" => Enum.map(records, &T.record(collection, &1))
        })}
     else

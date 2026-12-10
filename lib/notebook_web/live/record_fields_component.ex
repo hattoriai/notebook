@@ -5,6 +5,9 @@ defmodule NotebookWeb.RecordFieldsComponent do
   field at a time, through the same action as the table's
   (`UpdateRecords`). Its readers see the values.
 
+  On a database's template, the values its new records start with, as
+  its editors set them (`Databases.set_template_value/4`).
+
   The LiveView of the page follows the database's collection, and gives
   this its changes (`refresh/1`).
   """
@@ -23,21 +26,31 @@ defmodule NotebookWeb.RecordFieldsComponent do
   def update(assigns, socket),
     do: {:ok, socket |> assign(assigns) |> assign_new(:error, fn -> nil end) |> load()}
 
-  defp load(socket) do
-    case Databases.record_of(socket.assigns.page) do
+  defp load(%{assigns: %{page: page}} = socket) do
+    case Databases.template_of(page) || Databases.record_of(page) do
+      {database, collection} ->
+        # Its values, read again: a template is a record to come.
+        page = Notebook.Pages.fetch(page.id)
+        record = %Cardbox.Record{data: page.template_values || %{}}
+        socket |> assign(page: page, template?: true) |> loaded(database, collection, record)
+
       {database, collection, record} ->
-        assign(socket,
-          database: database,
-          collection: collection,
-          record: record,
-          titles: Card.titles(People, collection, [record]),
-          people: Databases.people(database),
-          can_edit?: Databases.editable?(socket.assigns.scope, database)
-        )
+        socket |> assign(template?: false) |> loaded(database, collection, record)
 
       nil ->
-        assign(socket, database: nil, record: nil)
+        assign(socket, database: nil, record: nil, template?: false)
     end
+  end
+
+  defp loaded(socket, database, collection, record) do
+    assign(socket,
+      database: database,
+      collection: collection,
+      record: record,
+      titles: Card.titles(People, collection, [record]),
+      people: Databases.people(database),
+      can_edit?: Databases.editable?(socket.assigns.scope, database)
+    )
   end
 
   @impl true
@@ -50,6 +63,17 @@ defmodule NotebookWeb.RecordFieldsComponent do
   end
 
   def handle_event("change", _params, socket), do: {:noreply, socket}
+
+  # A template's value: its own, for the records to come.
+  defp save(%{assigns: %{template?: true}} = socket, field, value) do
+    %{scope: scope, page: page} = socket.assigns
+
+    case Databases.set_template_value(scope, page, field.key, value) do
+      {:ok, _template} -> {:noreply, socket |> assign(error: nil) |> load()}
+      {:error, %Ecto.Changeset{}} -> {:noreply, assign(socket, error: "It could not be saved.")}
+      {:error, reason} -> {:noreply, assign(socket, error: Issho.Action.message(reason))}
+    end
+  end
 
   # A field's new value: the same action as the table's.
   defp save(%{assigns: %{record: record}} = socket, field, value) do
@@ -100,9 +124,16 @@ defmodule NotebookWeb.RecordFieldsComponent do
     <div id={@id}>
       <section :if={@record} class="record-of" aria-label="Its record">
         <div class="record-of-head">
-          <.icon name="hero-circle-stack" class="size-4" /> A record of
+          <.icon
+            name={if @template?, do: "hero-document-duplicate", else: "hero-circle-stack"}
+            class="size-4"
+          />
+          {if @template?, do: "A template of", else: "A record of"}
           <.link navigate={~p"/pages/#{@database}"} id="record-database">{@database.title}</.link>
         </div>
+        <p :if={@template?} class="field-hint record-template-hint">
+          A new record from it starts with the values below, and its page as a copy of this one.
+        </p>
         <.form for={%{}} as={:record} id="record-fields-form" phx-change="change" phx-target={@myself}>
           <dl class="record-fields">
             <%= for field <- @collection.fields, not Type.system?(field.type) do %>

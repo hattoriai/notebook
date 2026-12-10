@@ -689,6 +689,7 @@ defmodule Notebook.Databases do
   collection, record}`, or nil.
   """
   def record_of(%Page{record_of_id: nil}), do: nil
+  def record_of(%Page{record_id: nil}), do: nil
 
   def record_of(%Page{record_of_id: id, record_id: record_id}) do
     with %Page{} = database <- Pages.fetch(id),
@@ -699,6 +700,164 @@ defmodule Notebook.Databases do
       _ -> nil
     end
   end
+
+  ## Templates
+
+  @doc """
+  A database's templates: pages of it with no record, which its new
+  records may start from (their values, and a copy of the page).
+  """
+  def templates(%Page{id: id}) do
+    from(p in Page,
+      where: p.record_of_id == ^id and is_nil(p.record_id) and is_nil(p.archived_at),
+      order_by: [p.title, p.id]
+    )
+    |> Notebook.Repo.all()
+  end
+
+  @doc "Whether the page is a database's template."
+  def template?(%Page{record_of_id: id, record_id: nil}) when is_integer(id), do: true
+  def template?(_page), do: false
+
+  @doc "A template of the database, by id, or nil."
+  def template(%Page{id: id}, template_id) do
+    case Notebook.Repo.get_by(Page, id: to_integer(template_id), record_of_id: id) do
+      %Page{record_id: nil, archived_at: nil} = template -> template
+      _ -> nil
+    end
+  end
+
+  @doc "The database of a template, and its collection: `{database, collection}`, or nil."
+  def template_of(%Page{record_of_id: id, record_id: nil}) when is_integer(id) do
+    with %Page{} = database <- Pages.fetch(id),
+         %Cardbox.Collection{} = collection <- collection(database) do
+      {database, collection}
+    else
+      _ -> nil
+    end
+  end
+
+  def template_of(_page), do: nil
+
+  @template_kinds ~w(text board)
+
+  @doc """
+  A new template of the database: a text (or a board) its editors write
+  as its records' pages should start.
+  """
+  def new_template(scope, %Page{kind: "database"} = database, kind \\ "text")
+      when kind in @template_kinds do
+    attrs = %{
+      "title" => "New template",
+      "kind" => kind,
+      "space_id" => database.space_id,
+      "folder_id" => database.folder_id
+    }
+
+    Pages.create(scope, attrs, record_of: {database, nil})
+  end
+
+  @doc """
+  A template's value of a field, for its new records: cast as the field
+  takes it, or nil to leave it empty. The database's editors set them.
+  """
+  def set_template_value(scope, %Page{} = template, key, value) do
+    with {database, collection} <- template_of(template),
+         :ok <- Pages.authorize(scope, :edit, database),
+         %Cardbox.Field{} = field <- Cardbox.Collection.field(collection, key),
+         {:ok, value} <- template_cast(field, value) do
+      values =
+        if value in [nil, []],
+          do: Map.delete(template.template_values || %{}, field.key),
+          else: Map.put(template.template_values || %{}, field.key, value)
+
+      template |> Ecto.Changeset.change(template_values: values) |> Notebook.Repo.update()
+    else
+      nil -> {:error, "No such template or field."}
+      error -> error
+    end
+  end
+
+  defp template_cast(field, value) do
+    case Cardbox.Type.cast(field, value) do
+      {:error, message} when is_binary(message) -> {:error, "#{field.name} #{message}."}
+      result -> result
+    end
+  end
+
+  @doc """
+  A new record of the database from one of its templates: the
+  template's values (of the fields it still has), and a page that is a
+  copy of the template's (its text as it stands, or its board), titled
+  as the record. `{:ok, record, page}`.
+  """
+  def new_record_from_template(scope, %Page{kind: "database"} = database, %Page{} = template) do
+    with %Cardbox.Collection{} = collection <- collection(database),
+         true <- template.record_of_id == database.id and template.record_id == nil,
+         :ok <- Pages.authorize(scope, :edit, database),
+         values = Map.take(template.template_values || %{}, Enum.map(collection.fields, & &1.key)),
+         {:ok, [record]} <- Box.insert_all(collection, [values], actor: scope),
+         {:ok, page} <- new_record_page(scope, database, collection, record, template.kind) do
+      {:ok, record, copy_template(template, page)}
+    else
+      false -> {:error, "That template is of another database."}
+      nil -> {:error, "That page is not a database."}
+      error -> error
+    end
+  end
+
+  @doc """
+  A record's page from a template, for a record that has none: a copy of
+  the template's page, and the template's values in the fields the record
+  leaves empty. `{:ok, page}`.
+  """
+  def record_page_from_template(scope, %Page{kind: "database"} = database, record_id, template) do
+    collection = collection(database)
+    record = record_in(collection, record_id)
+
+    cond do
+      record == nil ->
+        {:error, "That record is gone."}
+
+      not template?(template) or template.record_of_id != database.id ->
+        {:error, "That template is of another database."}
+
+      page = record_page(database, record.id) ->
+        {:ok, restored(page)}
+
+      true ->
+        with :ok <- Pages.authorize(scope, :edit, database),
+             {:ok, record} <- fill(scope, collection, record, template),
+             {:ok, page} <- new_record_page(scope, database, collection, record, template.kind) do
+          {:ok, copy_template(template, page)}
+        end
+    end
+  end
+
+  # The template's values of the fields a record leaves empty.
+  defp fill(scope, collection, record, template) do
+    values =
+      for field <- collection.fields,
+          Map.has_key?(template.template_values || %{}, field.key),
+          record.data[field.key] in [nil, "", []],
+          into: %{},
+          do: {field.key, template.template_values[field.key]}
+
+    if values == %{},
+      do: {:ok, record},
+      else: Box.update(collection, record.id, values, actor: scope)
+  end
+
+  defp copy_template(%Page{kind: "text"} = template, page) do
+    page
+    |> Ecto.Changeset.change(body: Notebook.CollabStore.content(template))
+    |> Notebook.Repo.update!()
+  end
+
+  defp copy_template(%Page{kind: "board", board: board}, page) when is_map(board),
+    do: page |> Ecto.Changeset.change(board: board) |> Notebook.Repo.update!()
+
+  defp copy_template(_template, page), do: page
 
   @doc false
   # A record's page renamed (Pages.update/3): its record takes the title.

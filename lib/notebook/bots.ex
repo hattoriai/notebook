@@ -59,7 +59,7 @@ defmodule Notebook.Bots do
     {"tables", "Change tables and databases",
      "Edit cells, add, import, move and delete rows and records, fields and views, change charts.",
      ~w(select_cells edit_cells add_rows delete_rows add_records import_records update_records delete_records
-        move_record add_field update_field delete_field add_view update_view delete_view
+        add_record_from_template move_record add_field update_field delete_field add_view update_view delete_view
         change_chart)},
     {"pages", "Make and arrange pages",
      "Make pages, rename, describe and move them, set their due dates, archive and restore them.",

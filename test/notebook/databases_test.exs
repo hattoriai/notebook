@@ -6,7 +6,16 @@ defmodule Notebook.DatabasesTest do
 
   alias Issho.Tool.Context
   alias Notebook.Accounts.Scope
-  alias Notebook.Actions.{AddField, AddRecords, CreatePage, ImportRecords, UpdateRecords}
+
+  alias Notebook.Actions.{
+    AddField,
+    AddRecordFromTemplate,
+    AddRecords,
+    CreatePage,
+    ImportRecords,
+    UpdateRecords
+  }
+
   alias Notebook.Cardbox, as: Box
   alias Notebook.{Databases, Pages, Spaces}
   alias Notebook.Tools.{ListPages, ReadDatabase}
@@ -115,6 +124,107 @@ defmodule Notebook.DatabasesTest do
                %{id: "user:#{yuki.id}", name: "Yuki Hattori"}
              ] ==
                Databases.people(page)
+    end
+  end
+
+  describe "templates" do
+    test "a template's values and page start a new record", %{
+      scope: scope,
+      hanzo: hanzo,
+      yuki: yuki,
+      page: page,
+      collection: collection
+    } do
+      owner = Cardbox.Collection.field(collection, "Owner").key
+      {:ok, template} = Databases.new_template(scope, page)
+      assert Databases.template?(template)
+      assert Databases.record_of(template) == nil
+      assert {_database, _collection} = Databases.template_of(template)
+      assert [%{id: id}] = Databases.templates(page)
+      assert id == template.id
+
+      {:ok, template} = Pages.update(scope, template, %{"title" => "A commission"})
+      {:ok, template} = Databases.set_template_value(scope, template, "Owner", "user:#{hanzo.id}")
+      {:ok, template} = Databases.set_template_value(scope, template, "Due", "2026-12-24")
+      assert {:error, "Due " <> _} = Databases.set_template_value(scope, template, "Due", "soon")
+      {:ok, template} = Databases.set_template_value(scope, template, "Due", nil)
+      assert template.template_values == %{owner => "user:#{hanzo.id}"}
+
+      template
+      |> Ecto.Changeset.change(
+        body: Kotoba.Content.from_markdown("## Terms\n\nPaid on delivery.")
+      )
+      |> Notebook.Repo.update!()
+
+      template = Databases.template(page, template.id)
+
+      # Yuki comments only: no record from it.
+      assert {:error, _} =
+               Databases.new_record_from_template(Scope.for_user(yuki), page, template)
+
+      assert {:error, _} =
+               Databases.set_template_value(Scope.for_user(yuki), template, "Name", "Mine")
+
+      {:ok, record, record_page} = Databases.new_record_from_template(scope, page, template)
+      assert record.data[owner] == "user:#{hanzo.id}"
+      assert record_page.record_id == record.id
+      assert record_page.body.text =~ "Paid on delivery."
+      assert Databases.record_page(page, record.id).id == record_page.id
+      assert length(Box.list(collection) |> elem(1)) == 3
+
+      # Renaming the template renames no record.
+      {:ok, _} = Pages.update(scope, template, %{"title" => "A big commission"})
+      assert Databases.record_title(collection, Box.get(collection, record.id)) == "Untitled"
+    end
+
+    test "a record without a page takes a template's page and fills its empty fields", %{
+      scope: scope,
+      hanzo: hanzo,
+      page: page,
+      collection: collection
+    } do
+      field = &Cardbox.Collection.field(collection, &1).key
+      {:ok, template} = Databases.new_template(scope, page, "board")
+      {:ok, template} = Databases.set_template_value(scope, template, "Name", "Untitled blade")
+      {:ok, template} = Databases.set_template_value(scope, template, "Owner", "user:#{hanzo.id}")
+
+      {:ok, [rain | _]} = Box.list(collection)
+
+      rain =
+        if rain.data["Name"] == "The rain blade", do: rain, else: Box.get(collection, rain.id)
+
+      {:ok, record_page} = Databases.record_page_from_template(scope, page, rain.id, template)
+      assert record_page.kind == "board"
+      rain = Box.get(collection, rain.id)
+      assert rain.data[field.("Owner")] == "user:#{hanzo.id}"
+      assert rain.data[field.("Name")] in ["The rain blade", "A tantō"]
+
+      # It has its page now: the template opens it, it makes no other.
+      assert {:ok, %{id: id}} =
+               Databases.record_page_from_template(scope, page, rain.id, template)
+
+      assert id == record_page.id
+    end
+
+    test "an agent adds a record from a template, as read_database lists it", %{
+      hanzo: hanzo,
+      scope: scope,
+      page: page
+    } do
+      {:ok, template} = Databases.new_template(scope, page)
+      {:ok, template} = Pages.update(scope, template, %{"title" => "Rush order"})
+      {:ok, _} = Databases.set_template_value(scope, template, "Name", "A rush")
+
+      {:ok, read} = ReadDatabase.call(%{page_id: page.id}, ctx(hanzo))
+      assert [%{"id" => id, "title" => "Rush order", "kind" => "text"}] = read["templates"]
+
+      args = %{page_id: page.id, template_id: id}
+      assert {:ok, result} = AddRecordFromTemplate.call(args, ctx(hanzo))
+      assert %{"record" => %{"Name" => "A rush"}, "page" => page_id} = result
+      assert Pages.fetch(page_id).record_of_id == page.id
+
+      assert {:error, "That database has no such template."} =
+               AddRecordFromTemplate.call(%{args | template_id: page.id}, ctx(hanzo))
     end
   end
 

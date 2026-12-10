@@ -880,6 +880,14 @@ html[data-sidebar="hidden"] .sidebar-show { position: fixed; top: 88px; left: 14
 .database-menu-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: flex; flex-direction: column; min-width: 170px; padding: 6px; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); box-shadow: 0 14px 30px -18px rgba(35, 38, 34, .45); }
 .database-menu-panel button { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .database-menu-panel button:hover { background: #ece7dc; }
+.database-templates { min-width: 240px; max-width: 320px; }
+.database-template { display: flex; align-items: center; gap: 2px; }
+.database-template button { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.database-template-edit { display: inline-flex; padding: 8px; border-radius: 6px; color: var(--muted); }
+.database-template-edit:hover { background: #ece7dc; color: var(--ink); }
+.database-templates .field-hint { margin: 4px 10px 6px; }
+.database-templates #new-template { border-top: 1px solid var(--rule); border-radius: 0 0 6px 6px; margin-top: 4px; }
+.record-template-hint { margin: 4px 0 10px; }
 .folder-form select { padding: 11px 12px; border: 1px solid var(--rule); background: #fbf9f4; font: 14px ui-sans-serif, system-ui, sans-serif; color: var(--ink); }
 .database-frame { margin-top: 18px; padding: 18px; }
 .database-calendar { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 28px; align-items: start; }
@@ -1478,6 +1486,8 @@ input[type="checkbox"]:disabled { cursor: default; opacity: .55; }
 .record-back:hover { color: var(--accent); }
 .record-new .page-heading { padding-top: 20px; }
 .record-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 14px; }
+.record-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 14px; margin-top: 22px; }
+.record-templates > p { grid-column: 1 / -1; margin: 0; color: var(--muted); }
 .record-kind { display: grid; justify-items: start; gap: 6px; padding: 18px; border: 1px solid var(--rule); border-radius: 10px; background: #fbf9f4; color: var(--ink); text-align: left; font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; cursor: pointer; transition: border-color .15s ease, transform .15s ease; }
 .record-kind:hover { border-color: var(--accent); transform: translateY(-1px); }
 .record-kind strong { font-size: 15px; }

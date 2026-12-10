@@ -438,6 +438,7 @@ defmodule NotebookWeb.NotebookLive do
       issho: nil,
       collection: collection,
       people: Databases.people(page),
+      templates: Databases.templates(page),
       attach_form: nil,
       attach_records: [],
       day: nil,
@@ -960,6 +961,36 @@ defmodule NotebookWeb.NotebookLive do
               <button type="button" class="database-add" phx-click="db_add_record">
                 <.icon name="hero-plus" class="size-4" /> Record
               </button>
+              <details class="database-menu" id="templates-menu">
+                <summary><.icon name="hero-document-duplicate" class="size-4" /> Templates</summary>
+                <div class="database-menu-panel database-templates">
+                  <div :for={template <- @templates} class="database-template">
+                    <button
+                      type="button"
+                      id={"from-template-#{template.id}"}
+                      phx-click="db_from_template"
+                      phx-value-id={template.id}
+                      title="A new record from it"
+                    >
+                      <.icon name="hero-plus" class="size-4" />{template.title}
+                    </button>
+                    <.link
+                      navigate={~p"/pages/#{template}"}
+                      id={"edit-template-#{template.id}"}
+                      class="database-template-edit"
+                      aria-label={"Edit the template " <> template.title}
+                    >
+                      <.icon name="hero-pencil-square" class="size-4" />
+                    </.link>
+                  </div>
+                  <p :if={@templates == []} class="field-hint">
+                    A template is a page its new records start from: their values, and a copy of it.
+                  </p>
+                  <button type="button" id="new-template" phx-click="db_new_template">
+                    <.icon name="hero-document-plus" class="size-4" /> New template
+                  </button>
+                </div>
+              </details>
               <button type="button" class="database-add" phx-click="db_new_field">
                 <.icon name="hero-plus" class="size-4" /> Field
               </button>
@@ -2277,12 +2308,39 @@ defmodule NotebookWeb.NotebookLive do
     end
   end
 
-  # A database's fields (NotebookWeb.DatabaseFieldsComponent).
   # A file's records imported (NotebookWeb.DatabaseImportComponent).
   def handle_event("db_import", _params, socket) do
     NotebookWeb.DatabaseImportComponent.open()
     {:noreply, socket}
   end
+
+  # A record from a template, and its page opened: the action an agent's
+  # add_record_from_template runs.
+  def handle_event("db_from_template", %{"id" => id}, socket) do
+    args = %{page_id: socket.assigns.page.id, template_id: String.to_integer(id)}
+    action = Notebook.Actions.AddRecordFromTemplate
+
+    case NotebookWeb.Act.act(socket.assigns.current_scope, action, args) do
+      {:ok, %{result: {_collection, _record, page}}} ->
+        {:noreply, push_navigate(socket, to: ~p"/pages/#{page}")}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, Issho.Action.message(reason))}
+    end
+  end
+
+  # A new template, opened to write it.
+  def handle_event("db_new_template", _params, socket) do
+    case Databases.new_template(socket.assigns.current_scope, socket.assigns.page) do
+      {:ok, template} ->
+        {:noreply, push_navigate(socket, to: ~p"/pages/#{template}")}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "The template could not be made.")}
+    end
+  end
+
+  # A database's fields (NotebookWeb.DatabaseFieldsComponent).
 
   def handle_event("db_new_field", _params, socket) do
     NotebookWeb.DatabaseFieldsComponent.open(:new)

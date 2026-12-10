@@ -31,6 +31,10 @@ defmodule Notebook.Pages.Page do
     # not in the sidebar, but in its record (Notebook.Databases.open_record/4).
     belongs_to :record_of, __MODULE__
     field :record_id, :integer
+    # A database's template is a page of it with no record: its new
+    # records start with its values and a copy of its page
+    # (Notebook.Databases.new_record_from_template/3).
+    field :template_values, :map
     # Off limits to agents (Notebook.Permissions): its people work here,
     # agents may not read it, find it or join its room.
     field :closed_to_agents, :boolean, default: false

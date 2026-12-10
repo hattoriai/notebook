@@ -228,4 +228,52 @@ defmodule NotebookWeb.RecordPagesLiveTest do
              "#open-record-#{record.id}[href='/pages/#{books.slug}/records/#{record.id}']"
            )
   end
+
+  test "a template: made from the database, its values set on it, and records started from it",
+       %{conn: conn, scope: scope, books: books, collection: collection, record: record} do
+    {:ok, view, _html} = live(conn, ~p"/pages/#{books}")
+    assert has_element?(view, "#templates-menu", "A template is a page")
+
+    {:error, {:live_redirect, %{to: path}}} = view |> element("#new-template") |> render_click()
+    [template] = Databases.templates(books)
+    assert path == ~p"/pages/#{template}"
+
+    # On it, the values its records start with.
+    {:ok, template_view, _html} = live(conn, path)
+    assert has_element?(template_view, ".record-of-head", "A template of")
+    refute has_element?(template_view, ".sidebar a", "New template")
+    owner = Cardbox.Collection.field(collection, "Owner").key
+
+    template_view
+    |> form("#record-fields-form")
+    |> render_change(%{
+      "_target" => ["record", owner],
+      "record" => %{owner => "user:#{scope.user.id}"}
+    })
+
+    assert Databases.template(books, template.id).template_values == %{
+             owner => "user:#{scope.user.id}"
+           }
+
+    {:ok, _} = Pages.update(scope, template, %{"title" => "A review"})
+
+    # A new record from it opens its page.
+    {:ok, view, _html} = live(conn, ~p"/pages/#{books}")
+
+    {:error, {:live_redirect, %{to: path}}} =
+      view |> element("#from-template-#{template.id}") |> render_click()
+
+    {:ok, page_view, _html} = live(conn, path)
+    assert has_element?(page_view, "#record-database", "Books")
+    assert has_element?(page_view, "#record-fields-form option[selected]", "Hattori Hanzo")
+
+    # A record with no page may start from it.
+    {:ok, view, _html} = live(conn, ~p"/pages/#{books}/records/#{record.id}")
+
+    {:error, {:live_redirect, %{to: path}}} =
+      view |> element("#record-template-#{template.id}", "A review") |> render_click()
+
+    assert path == ~p"/pages/#{Databases.record_page(books, record.id)}"
+    assert Box.get(collection, record.id).data[owner] == "user:#{scope.user.id}"
+  end
 end
