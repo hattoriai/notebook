@@ -1130,6 +1130,7 @@ defmodule NotebookWeb.NotebookLive do
               class="database-gallery"
               data-size={@view.options["size"] || "medium"}
               data-fit={@view.options["fit"] || "cover"}
+              data-shape={@view.options["shape"] || "wide"}
             >
               <li :for={record <- @records} id={"gallery-card-#{record.id}"} class="gallery-card">
                 <.link navigate={~p"/pages/#{@page}/records/#{record.id}"}>

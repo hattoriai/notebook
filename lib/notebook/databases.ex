@@ -119,7 +119,7 @@ defmodule Notebook.Databases do
   defp default_options("gallery", collection) do
     cover = field_of(collection, ~w(file)) || field_of(collection, ~w(url))
 
-    %{size: "medium", fit: "cover", card_fields: card_fields(collection, cover)}
+    %{size: "medium", fit: "cover", shape: "wide", card_fields: card_fields(collection, cover)}
     |> then(&if(cover, do: Map.put(&1, :cover, cover.key), else: &1))
   end
 
@@ -293,8 +293,8 @@ defmodule Notebook.Databases do
   of its type, merged with those it has: a board's `group_by` and
   `card_fields`, a calendar's `date_field`, a table's `hidden` columns, a
   chart's `kind`, `x`, `y` and `color`, a gallery's `cover` (a file or a
-  link field), `card_fields`, `size` (small, medium, large) and `fit`
-  (cover, contain)), and its `query` (its filter and
+  link field), `card_fields`, `size` (small, medium, large), `fit`
+  (cover, contain) and `shape` (wide, square, tall)), and its `query` (its filter and
   sorts, `Cardbox.Query`'s format), which every person who opens it sees.
   """
   def update_view(scope, collection, view_id, params) do

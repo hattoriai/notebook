@@ -94,8 +94,8 @@ defmodule Notebook.MixProject do
       {:chime, "~> 0.1"},
       {:erabi, "~> 0.3"},
       {:oban, "~> 2.20"},
-      # Until 0.5.0 is on Hex: its branch.
-      {:cardbox, github: "hattoriai/cardbox", ref: "0c1471934ab892ebfb5a7823e0cb87523aa4cadc"},
+      # Until 0.5.0 is on Hex: its merged main.
+      {:cardbox, github: "hattoriai/cardbox", ref: "d124ab3e0cc007aafb756eb2ee8d31652d40860c"},
       {:sekisho, "~> 0.2.0"},
       {:narabe, "~> 0.2"},
       # The notebook's secrets, encrypted in the database (Notebook.Vault).

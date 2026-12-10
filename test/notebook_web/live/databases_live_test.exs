@@ -121,6 +121,7 @@ defmodule NotebookWeb.DatabasesLiveTest do
         cover: "",
         size: "small",
         fit: "contain",
+        shape: "tall",
         card_fields: %{
           "status" => "true",
           "owner" => "false",
@@ -131,13 +132,18 @@ defmodule NotebookWeb.DatabasesLiveTest do
     )
     |> render_submit()
 
-    assert %{"size" => "small", "fit" => "contain", "card_fields" => ["status"]} =
+    assert %{
+             "size" => "small",
+             "fit" => "contain",
+             "shape" => "tall",
+             "card_fields" => ["status"]
+           } =
              options = Enum.find(Databases.views(collection), &(&1.id == gallery.id)).options
 
     refute Map.has_key?(options, "cover")
     refute has_element?(view, "#{card} img")
     assert has_element?(view, "#{card} .gallery-value", "In progress")
-    assert has_element?(view, ".database-gallery[data-size='small']")
+    assert has_element?(view, ".database-gallery[data-size='small'][data-shape='tall']")
   end
 
   test "its editors import a CSV file: what its columns become, then what did not fit", %{

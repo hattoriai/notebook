@@ -355,7 +355,8 @@ defmodule NotebookWeb.DatabaseViewComponent do
       "cover" => blank(params["cover"]),
       "card_fields" => checked(params["card_fields"]),
       "size" => params["size"] || "medium",
-      "fit" => params["fit"] || "cover"
+      "fit" => params["fit"] || "cover",
+      "shape" => params["shape"] || "wide"
     }
   end
 
@@ -727,6 +728,20 @@ defmodule NotebookWeb.DatabaseViewComponent do
       <select name="view[fit]">
         <option value="cover" selected={@view.options["fit"] != "contain"}>Fill the card</option>
         <option value="contain" selected={@view.options["fit"] == "contain"}>Show whole</option>
+      </select>
+    </label>
+    <label class="database-setting">
+      <span>Cover shape</span>
+      <select name="view[shape]">
+        <option
+          :for={
+            {shape, label} <- [{"wide", "Wide"}, {"square", "Square"}, {"tall", "Tall, as a book"}]
+          }
+          value={shape}
+          selected={(@view.options["shape"] || "wide") == shape}
+        >
+          {label}
+        </option>
       </select>
     </label>
     <p :if={@covers == []} class="field-hint">

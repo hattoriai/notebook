@@ -992,6 +992,12 @@ html[data-sidebar="hidden"] .sidebar-show { position: fixed; top: 88px; left: 14
 .gallery-cover { position: relative; display: block; aspect-ratio: 16 / 10; margin-bottom: 8px; overflow: hidden; background: #ece7dc; }
 .gallery-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .database-gallery[data-fit="contain"] .gallery-cover img { object-fit: contain; }
+.database-gallery[data-shape="square"] .gallery-cover { aspect-ratio: 1; }
+/* A book's cover: narrower cards, as a shelf's. */
+.database-gallery[data-shape="tall"] { --card: 9rem; }
+.database-gallery[data-shape="tall"][data-size="small"] { --card: 7rem; }
+.database-gallery[data-shape="tall"][data-size="large"] { --card: 12rem; }
+.database-gallery[data-shape="tall"] .gallery-cover { aspect-ratio: 2 / 3; }
 .gallery-card strong { padding: 0 12px; font-weight: 500; }
 .gallery-card a > strong:first-child { padding-top: 12px; }
 .gallery-value { padding: 0 12px; font: 12px/1.5 ui-sans-serif, system-ui, sans-serif; color: #6f6a60; }
