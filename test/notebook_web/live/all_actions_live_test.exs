@@ -56,7 +56,15 @@ defmodule NotebookWeb.AllActionsLiveTest do
     event
   end
 
-  defp grid(collection), do: "cardbox-#{collection.id}"
+  # The table's grid, whose id follows its view's settings.
+  defp grid(view, collection) do
+    [id] =
+      Regex.run(~r/id="(cardbox-#{collection.id}-[0-9-]+)"/, render(view),
+        capture: :all_but_first
+      )
+
+    id
+  end
 
   test "a table's cells, rows and deletes are the record actions, as the person", %{
     conn: conn,
@@ -68,20 +76,26 @@ defmodule NotebookWeb.AllActionsLiveTest do
     hanzo_key = to_string(hanzo.id)
     {:ok, view, _html} = live(conn, ~p"/pages/#{db}")
 
-    assert :ok = Masu.Test.edit(view, grid(collection), [{record.id, "name", "The autumn blade"}])
+    assert :ok =
+             Masu.Test.edit(view, grid(view, collection), [
+               {record.id, "name", "The autumn blade"}
+             ])
+
     assert %{by: %{key: ^hanzo_key}} = done("update_records")
     assert Box.get(collection, record.id).data["name"] == "The autumn blade"
 
-    assert {:ok, [id]} = Masu.Test.add_rows(view, grid(collection), [%{"name" => "A tantō"}])
+    assert {:ok, [id]} =
+             Masu.Test.add_rows(view, grid(view, collection), [%{"name" => "A tantō"}])
+
     assert %{by: %{key: ^hanzo_key}} = done("add_records")
 
-    assert {:ok, _undo} = Masu.Test.delete_rows(view, grid(collection), [id])
+    assert {:ok, _undo} = Masu.Test.delete_rows(view, grid(view, collection), [id])
     assert %{by: %{key: ^hanzo_key}} = done("delete_records")
     assert Box.get(collection, id) == nil
 
     # A cell changed since the person saw it is refused, as before.
     assert {:error, [{_id, "name", _message}]} =
-             Masu.Test.edit(view, grid(collection), [
+             Masu.Test.edit(view, grid(view, collection), [
                {record.id, "name", "Mine", "The rain blade"}
              ])
 
@@ -251,6 +265,81 @@ defmodule NotebookWeb.AllActionsLiveTest do
              tool("delete_field", %{"page_id" => db.id, "field" => "Status"}, hanzo)
 
     refute Cardbox.Collection.field(Box.get_collection!(collection.id), "Status")
+  end
+
+  test "a view's filter, sorts and settings are the view's, for everyone, and it can be deleted",
+       %{conn: conn, hanzo: hanzo, scope: scope, db: db, collection: collection} do
+    {:ok, _} = Box.insert(collection, %{"Name" => "A tantō", "Status" => "Done"}, actor: scope)
+    table = Enum.find(Databases.views(collection), &(&1.type == "table"))
+    {:ok, view, _html} = live(conn, ~p"/pages/#{db}")
+
+    # A filter, from the bar: Status is Done.
+    view |> element("#view-add-filter") |> render_click()
+    view |> form("#view-filter-form", draft: %{field: "status", op: "eq"}) |> render_change()
+
+    view
+    |> form("#view-filter-form", draft: %{field: "status", op: "eq", value: "done"})
+    |> render_submit()
+
+    done("update_view")
+    assert has_element?(view, "#filter-0", "Status is Done")
+
+    assert Box.get_view(collection, table.id).query["filter"]["and"] == [
+             %{"field" => "status", "op" => "eq", "value" => "done"}
+           ]
+
+    {:ok, records} = Box.list(collection, Box.get_view(collection, table.id))
+    assert Enum.map(records, & &1.data["name"]) == ["A tantō"]
+
+    # A sort, and the filter taken off.
+    view |> element("#view-add-sort") |> render_click()
+    view |> form("#view-sort-form", draft: %{field: "name", dir: "desc"}) |> render_submit()
+    assert has_element?(view, "#sort-0", "Name ↓")
+    view |> element("#filter-0 button") |> render_click()
+    refute has_element?(view, "#filter-0")
+
+    assert Box.get_view(collection, table.id).query == %{
+             "sort" => [%{"field" => "name", "dir" => "desc"}]
+           }
+
+    # The table's settings: a name and its columns.
+    view |> element("#view-settings") |> render_click()
+
+    view
+    |> form("#view-settings-form",
+      view: %{
+        name: "All orders",
+        shown: %{"name" => "true", "status" => "true", "owner" => "false"}
+      }
+    )
+    |> render_submit()
+
+    table = Box.get_view(collection, table.id)
+    assert table.name == "All orders"
+    assert "owner" in table.options["hidden"]
+    refute "name" in table.options["hidden"]
+
+    # The board's, by the agent; then the person deletes the calendar.
+    board = Enum.find(Databases.views(collection), &(&1.type == "board"))
+
+    assert {:ok, %{"options" => %{"card_fields" => ["due"]}}} =
+             tool(
+               "update_view",
+               %{
+                 "page_id" => db.id,
+                 "view_id" => board.id,
+                 "options" => %{"card_fields" => ["due"]}
+               },
+               hanzo
+             )
+
+    calendar = Enum.find(Databases.views(collection), &(&1.type == "calendar"))
+    view |> element("#view-#{calendar.id}") |> render_click()
+    view |> element("#view-settings") |> render_click()
+    view |> element("#view-settings-form button", "Delete view") |> render_click()
+    done("delete_view")
+    refute has_element?(view, "#view-#{calendar.id}")
+    refute Enum.any?(Databases.views(collection), &(&1.type == "calendar"))
   end
 
   test "sharing and agents' access are a person's actions only", %{

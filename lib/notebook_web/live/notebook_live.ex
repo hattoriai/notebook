@@ -997,9 +997,22 @@ defmodule NotebookWeb.NotebookLive do
             collection={@collection}
             scope={@current_scope}
           />
+          <.live_component
+            :if={@view}
+            module={NotebookWeb.DatabaseViewComponent}
+            id="database-view"
+            page={@page}
+            collection={@collection}
+            view={@view}
+            views_count={length(@views)}
+            people={@people}
+            can_edit?={@can_edit?}
+            scope={@current_scope}
+          />
           <div :if={@view} id="database-frame" class="space-frame database-frame">
             <Cardbox.Masu.table
               :if={@view.type == "table"}
+              id={grid_id(@collection, @view)}
               cardbox={People}
               collection={@collection}
               view={@view}
@@ -1333,6 +1346,14 @@ defmodule NotebookWeb.NotebookLive do
     socket
     |> assign(collection: Box.get_collection!(collection.id))
     |> show_view(view && view.id)
+  end
+
+  # The table's grid, by its view's settings: Masu takes its columns when
+  # it mounts (then they are the person's), so a view whose columns change
+  # is a new grid.
+  defp grid_id(collection, view) do
+    fields = for f <- collection.fields, do: {f.key, f.name, f.type}
+    "cardbox-#{collection.id}-#{view.id}-#{:erlang.phash2({view.options, fields})}"
   end
 
   defp view_icon(type) do
@@ -2209,7 +2230,8 @@ defmodule NotebookWeb.NotebookLive do
 
   # A change to the database, by anyone: its grid, its board, its calendar.
   def handle_info({:cardbox, event}, %{assigns: %{page: %Page{kind: "database"}}} = socket) do
-    Cardbox.Masu.relay(event, "cardbox-#{socket.assigns.collection.id}")
+    %{collection: collection, view: view} = socket.assigns
+    if view, do: Cardbox.Masu.relay(event, grid_id(collection, view))
 
     {:noreply,
      socket

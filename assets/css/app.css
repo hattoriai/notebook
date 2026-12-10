@@ -930,6 +930,25 @@ html[data-sidebar="hidden"] .sidebar-show { position: fixed; top: 88px; left: 14
 .database-choice select { padding: 7px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); font: inherit; color: var(--ink); }
 .database-choice-swatch { width: 14px; height: 14px; padding: 0; }
 
+/* A view's bar: its filter and sorts as chips, and its settings. */
+.database-view-bar { margin-top: 12px; font: 13px ui-sans-serif, system-ui, sans-serif; }
+.database-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.database-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: 1px solid #e3c9b8; border-radius: 999px; background: #f6e9df; color: #6e3a22; }
+.database-chip button { display: inline-flex; padding: 2px; border: 0; border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+.database-chip button:hover { background: rgba(110, 58, 34, .12); }
+.database-chip-add { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px dashed var(--rule); border-radius: 999px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.database-chip-add:hover, .database-chip-add.is-open { border-color: var(--accent); color: var(--accent); }
+.database-view-settings { margin-left: auto; border-style: solid; }
+.database-inline-form { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.database-inline-form select, .database-inline-form input, .database-view-form select, .database-view-form input:not([type="checkbox"]) { padding: 7px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); font: inherit; color: var(--ink); }
+.database-inline-hint { flex-basis: 100%; margin: 0; }
+.database-view-form { display: flex; flex-direction: column; gap: 12px; }
+.database-setting { display: flex; align-items: center; gap: 12px; }
+.database-setting > span, .database-setting > legend { min-width: 7rem; color: var(--muted); font-size: 13px; }
+.database-checks { flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 0; border: 0; }
+.database-checks legend { float: left; margin-right: 12px; }
+.database-checks label { display: inline-flex; align-items: center; gap: 6px; }
+
 /* A board's cards (Cardbox): the title, then a line of its fields. */
 .cardbox-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .cardbox-card strong { flex-basis: 100%; }
