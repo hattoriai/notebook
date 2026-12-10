@@ -162,6 +162,13 @@ button, a, input { -webkit-tap-highlight-color: transparent; }
 .page-nav a:hover, .reader-actions a:not(.button):hover, .form-actions a:hover { color: var(--accent); }
 .page-heading { padding: 50px 0 36px; }
 .page-heading h1 { font-size: clamp(3rem, 6vw, 5.4rem); margin: 17px 0 24px; }
+/* A page's description, under its title: written in place by its editors. */
+.page-description { max-width: 46rem; margin: 0 0 12px; }
+.page-description textarea { display: block; width: 100%; min-height: 1.6em; padding: 4px 8px; margin-left: -8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 1.2rem; line-height: 1.6; resize: none; field-sizing: content; transition: border-color .15s ease, background .15s ease; }
+.page-description textarea:hover { border-color: var(--rule); }
+.page-description textarea:focus { outline: none; border-color: var(--accent); background: #fbf9f4; color: var(--ink); }
+.page-description textarea::placeholder { color: var(--muted); opacity: .7; }
+p.page-description { color: var(--muted); font-size: 1.2rem; line-height: 1.6; white-space: pre-line; }
 .reader-actions, .form-actions { display: flex; align-items: center; gap: 26px; flex-wrap: wrap; font: 12px ui-sans-serif, system-ui, sans-serif; }
 .reader-actions { padding: 0 0 35px; border-bottom: 1px solid var(--rule); }
 .page-form { display: flex; flex-direction: column; align-items: stretch; gap: 14px; max-width: 900px; }
@@ -908,6 +915,47 @@ html[data-sidebar="hidden"] .sidebar-show { position: fixed; top: 88px; left: 14
 .cardbox-repeat { font: 12px ui-sans-serif, system-ui, sans-serif; color: #6f6a60; }
 .database-attach input[type="file"] { font: 13px ui-sans-serif, system-ui, sans-serif; }
 
+/* A database's panels: its fields, a field's form, a view's settings. */
+.database-panel { margin-top: 16px; padding: 16px 18px; border: 1px solid var(--rule); border-radius: 10px; background: #fbf9f4; font: 14px ui-sans-serif, system-ui, sans-serif; }
+.database-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.database-panel-head .eyebrow { margin: 0; }
+.database-panel .folder-form { padding: 12px 0 4px; }
+.database-panel-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding-top: 14px; }
+.database-danger { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: #a3322a; }
+.database-danger:hover { color: #7d211b; }
+.database-field-list { display: flex; flex-direction: column; margin: 10px 0 14px; padding: 0; list-style: none; }
+.database-field-list li { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--rule); }
+.database-field-list li:last-child { border-bottom: 0; }
+.database-field-name { font-weight: 600; }
+.database-field-type { color: var(--muted); font-size: 13px; }
+.database-field-choices { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.database-field-list .database-add { margin-left: auto; padding: 4px 8px; }
+.database-choices { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 10px 0 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--rule); }
+.database-choices legend { padding: 0; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.database-choice { display: flex; align-items: center; gap: 8px; }
+.database-choice input { width: 16rem; padding: 7px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); font: inherit; }
+.database-choice select { padding: 7px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); font: inherit; color: var(--ink); }
+.database-choice-swatch { width: 14px; height: 14px; padding: 0; }
+
+/* A view's bar: its filter and sorts as chips, and its settings. */
+.database-view-bar { margin-top: 12px; font: 13px ui-sans-serif, system-ui, sans-serif; }
+.database-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.database-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: 1px solid #e3c9b8; border-radius: 999px; background: #f6e9df; color: #6e3a22; }
+.database-chip button { display: inline-flex; padding: 2px; border: 0; border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+.database-chip button:hover { background: rgba(110, 58, 34, .12); }
+.database-chip-add { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px dashed var(--rule); border-radius: 999px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.database-chip-add:hover, .database-chip-add.is-open { border-color: var(--accent); color: var(--accent); }
+.database-view-settings { margin-left: auto; border-style: solid; }
+.database-inline-form { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.database-inline-form select, .database-inline-form input, .database-view-form select, .database-view-form input:not([type="checkbox"]) { padding: 7px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); font: inherit; color: var(--ink); }
+.database-inline-hint { flex-basis: 100%; margin: 0; }
+.database-view-form { display: flex; flex-direction: column; gap: 12px; }
+.database-setting { display: flex; align-items: center; gap: 12px; }
+.database-setting > span, .database-setting > legend { min-width: 7rem; color: var(--muted); font-size: 13px; }
+.database-checks { flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 0; border: 0; }
+.database-checks legend { float: left; margin-right: 12px; }
+.database-checks label { display: inline-flex; align-items: center; gap: 6px; }
+
 /* A board's cards (Cardbox): the title, then a line of its fields. */
 .cardbox-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .cardbox-card strong { flex-basis: 100%; }
@@ -1298,7 +1346,7 @@ html[data-sidebar="hidden"] .sidebar-show { position: fixed; top: 88px; left: 14
 img.page-title-icon { object-fit: contain; border-radius: 0.14em; }
 .notebook-icon-emoji.page-title-icon { width: auto; height: auto; font-size: 0.82em; line-height: 1; vertical-align: 0.04em; }
 /* Its editors change it above the title, when they point at the heading. */
-.page-icon-edit { margin: 0 0 8px; opacity: 0; transition: opacity 0.15s ease; }
+.page-icon-edit { margin: 0 0 8px; opacity: 0.45; transition: opacity 0.15s ease; }
 .page-heading:hover .page-icon-edit, .page-icon-edit:focus-within { opacity: 1; }
 @media (hover: none) { .page-icon-edit { opacity: 1; } }
 /* Erabi's own boxes have its focus ring: not the notebook's fields' outline too. */
@@ -1397,3 +1445,37 @@ input[type="checkbox"]:disabled { cursor: default; opacity: .55; }
 .site-image-actions { display: flex; gap: 16px; margin-top: 4px; }
 .site-image-actions label { cursor: pointer; }
 .site-image-actions .copy-action { font: 600 13px ui-sans-serif, system-ui, sans-serif; color: var(--muted); padding: 2px 0; } .site-image-actions .copy-action:hover { color: var(--accent); }
+
+/* A record's page, before it has one: the kinds it can be. */
+.record-back { display: inline-flex; align-items: center; gap: 6px; margin-top: 36px; color: var(--muted); font: 13px ui-sans-serif, system-ui, sans-serif; text-decoration: none; }
+.record-back:hover { color: var(--accent); }
+.record-new .page-heading { padding-top: 20px; }
+.record-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 14px; }
+.record-kind { display: grid; justify-items: start; gap: 6px; padding: 18px; border: 1px solid var(--rule); border-radius: 10px; background: #fbf9f4; color: var(--ink); text-align: left; font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; cursor: pointer; transition: border-color .15s ease, transform .15s ease; }
+.record-kind:hover { border-color: var(--accent); transform: translateY(-1px); }
+.record-kind strong { font-size: 15px; }
+.record-kind span { color: var(--muted); }
+
+/* A record's page: its database and record above its title. */
+.record-of { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 22px; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 10px; background: #fbf9f4; font: 13px ui-sans-serif, system-ui, sans-serif; }
+.record-of-head { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.record-of-head a { color: var(--ink); font-weight: 600; text-decoration: none; }
+.record-of-head a:hover { color: var(--accent); }
+.record-fields { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; align-items: center; }
+.record-fields dt { color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.record-fields dd { margin: 0; min-height: 1.6em; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.record-fields input:not([type="checkbox"]), .record-fields select { min-width: 14rem; padding: 5px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; font: inherit; color: var(--ink); }
+.record-fields input:not([type="checkbox"]):hover, .record-fields select:hover { border-color: var(--rule); }
+.record-fields input:focus, .record-fields select:focus { outline: none; border-color: var(--accent); background: var(--paper); }
+.record-fields .record-empty { color: var(--muted); opacity: .7; }
+.record-fields .record-unit { color: var(--muted); }
+.record-choice { display: inline-flex; cursor: pointer; }
+.record-choice .cardbox-choice.is-off { opacity: .4; }
+.record-choice:hover .cardbox-choice.is-off { opacity: .75; }
+.record-choice input:focus-visible + .cardbox-choice { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A board card's Open: its record's page. */
+.cardbox-card .record-open { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; padding: 1px 6px; border-radius: 4px; color: var(--muted); font: 11px ui-sans-serif, system-ui, sans-serif; text-decoration: none; opacity: 0; transition: opacity .15s ease; }
+.cardbox-card:hover .record-open, .cardbox-card .record-open:focus-visible, .cardbox-card .record-open.has-page { opacity: 1; }
+.cardbox-card .record-open:hover { color: var(--accent); background: #ece7dc; }
+.database-day-list a { color: var(--ink); text-decoration: none; }
+.database-day-list a:hover { color: var(--accent); }

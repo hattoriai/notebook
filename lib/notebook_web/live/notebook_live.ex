@@ -324,6 +324,7 @@ defmodule NotebookWeb.NotebookLive do
         agents: Notebook.Agents.list(scope)
       )
       |> assign_kind(page)
+      |> follow_record(page)
       |> join_room(page)
       |> suggestions()
 
@@ -404,6 +405,21 @@ defmodule NotebookWeb.NotebookLive do
     people ++ agents
   end
 
+  # A record's page follows its database's collection: its record's
+  # fields change there (NotebookWeb.RecordFieldsComponent).
+  defp follow_record(socket, %Page{record_of_id: id}) when is_integer(id) do
+    with true <- connected?(socket),
+         %Page{} = database <- Pages.fetch(id),
+         %Cardbox.Collection{} = collection <- Databases.collection(database) do
+      Box.subscribe(collection)
+      assign(socket, record_collection_id: collection.id)
+    else
+      _ -> assign(socket, record_collection_id: nil)
+    end
+  end
+
+  defp follow_record(socket, _page), do: assign(socket, record_collection_id: nil)
+
   # What the page is: its shared text, its board, or its table, each a part
   # of the page's room.
   defp assign_kind(socket, %Page{kind: "board"} = page),
@@ -422,7 +438,6 @@ defmodule NotebookWeb.NotebookLive do
       issho: nil,
       collection: collection,
       people: Databases.people(page),
-      field_form: nil,
       attach_form: nil,
       attach_records: [],
       day: nil,
@@ -859,7 +874,14 @@ defmodule NotebookWeb.NotebookLive do
           <div class="page-heading">
             <p class="eyebrow">Board · shared live</p>
             <.page_title page={@page} can_edit?={@can_edit?} upload={@uploads[:page_icon]} />
-            <p>{kind_hint(@page.kind)}</p>
+            <.page_description page={@page} can_edit?={@can_edit?} />
+            <.live_component
+              :if={@page.record_of_id}
+              module={NotebookWeb.RecordFieldsComponent}
+              id="record-fields"
+              page={@page}
+              scope={@current_scope}
+            />
           </div>
           <div
             id="board-frame"
@@ -899,9 +921,14 @@ defmodule NotebookWeb.NotebookLive do
           <div class="page-heading">
             <p class="eyebrow">Database · shared live</p>
             <.page_title page={@page} can_edit?={@can_edit?} upload={@uploads[:page_icon]} />
-            <p>
-              Records with the fields you give them, seen as a table, a board, a calendar or a chart.
-            </p>
+            <.page_description page={@page} can_edit?={@can_edit?} />
+            <.live_component
+              :if={@page.record_of_id}
+              module={NotebookWeb.RecordFieldsComponent}
+              id="record-fields"
+              page={@page}
+              scope={@current_scope}
+            />
           </div>
           <div class="database-bar">
             <nav class="database-views" aria-label="Views">
@@ -935,6 +962,15 @@ defmodule NotebookWeb.NotebookLive do
               </button>
               <button type="button" class="database-add" phx-click="db_new_field">
                 <.icon name="hero-plus" class="size-4" /> Field
+              </button>
+              <button
+                type="button"
+                class="database-add"
+                id="edit-fields"
+                phx-click="db_fields"
+                aria-label="Edit fields"
+              >
+                <.icon name="hero-adjustments-horizontal" class="size-4" /> Edit fields
               </button>
               <button
                 :if={Databases.fields_of(@collection, ["file"]) != []}
@@ -981,88 +1017,42 @@ defmodule NotebookWeb.NotebookLive do
             <button class="button button-primary" type="submit">Attach</button>
             <button class="copy-action" type="button" phx-click="db_cancel_attach">Cancel</button>
           </.form>
-          <.form
-            :if={@field_form}
-            for={@field_form}
-            id="field-form"
-            phx-change="db_field_change"
-            phx-submit="db_add_field"
-            class="folder-form"
-          >
-            <input
-              data-1p-ignore
-              name="field[name]"
-              value={@field_form[:name].value}
-              placeholder="A field's name: Client, Price, Due…"
-              maxlength="60"
-              required
-              autofocus
-            />
-            <Erabi.Components.select
-              id="field-type"
-              name="field[type]"
-              value={@field_form[:type].value}
-              options={for {type, name} <- Databases.field_types(), do: {name, type}}
-              label="Type"
-              clearable={false}
-            />
-            <Erabi.Components.select
-              :if={@field_form[:type].value == "number"}
-              id="field-format"
-              name="field[format]"
-              value={@field_form[:format].value}
-              options={for {format, name} <- Databases.number_formats(), do: {name, format}}
-              label="Format"
-              clearable={false}
-            />
-            <input
-              :if={@field_form[:type].value == "number" and @field_form[:format].value == "currency"}
-              data-1p-ignore
-              name="field[currency]"
-              value={@field_form[:currency].value || "EUR"}
-              aria-label="Currency"
-              placeholder="EUR"
-              maxlength="3"
-              size="4"
-            />
-            <%= if @field_form[:type].value == "repeat" do %>
-              <Erabi.Components.select
-                id="field-date"
-                name="field[date]"
-                value={@field_form[:date].value}
-                options={
-                  for {key, name} <- Databases.fields_of(@collection, ["date"]),
-                      do: {"Moves #{name}", key}
-                }
-                label="The date it moves"
-                clearable={false}
-              />
-              <Erabi.Components.select
-                id="field-done"
-                name="field[done]"
-                value={@field_form[:done].value}
-                options={
-                  for {key, name} <- Databases.fields_of(@collection, ~w(status checkbox)),
-                      do: {"When #{name} is done", key}
-                }
-                label="When it is done"
-                clearable={false}
-              />
-            <% end %>
-            <button class="button button-primary" type="submit">Add field</button>
-            <button class="copy-action" type="button" phx-click="db_cancel_field">Cancel</button>
-          </.form>
+          <.live_component
+            :if={@can_edit?}
+            module={NotebookWeb.DatabaseFieldsComponent}
+            id="database-fields"
+            page={@page}
+            collection={@collection}
+            scope={@current_scope}
+          />
+          <.live_component
+            :if={@view}
+            module={NotebookWeb.DatabaseViewComponent}
+            id="database-view"
+            page={@page}
+            collection={@collection}
+            view={@view}
+            views_count={length(@views)}
+            people={@people}
+            can_edit?={@can_edit?}
+            scope={@current_scope}
+          />
           <div :if={@view} id="database-frame" class="space-frame database-frame">
             <Cardbox.Masu.table
               :if={@view.type == "table"}
+              id={grid_id(@collection, @view)}
               cardbox={People}
               collection={@collection}
               view={@view}
               actor={@current_scope}
               people={@people}
+              filterable={false}
+              save_layout={@can_edit?}
               searchable
               height="32rem"
-            />
+            >
+              <:row_action label="Open" navigate={&~p"/pages/#{@page}/records/#{&1["id"]}"} />
+            </Cardbox.Masu.table>
             <Cardbox.Narabe.board
               :if={@view.type == "board"}
               id={"board-#{@view.id}"}
@@ -1072,14 +1062,37 @@ defmodule NotebookWeb.NotebookLive do
               people={@people}
               on_move={@can_edit? && "db_move"}
               readonly={not @can_edit?}
-            />
+            >
+              <:card :let={record}>
+                <div class="cardbox-card">
+                  <strong>{record_title(@collection, record)}</strong>
+                  <span
+                    :for={{name, text} <- card_values(@collection, @view, record, @people)}
+                    title={name}
+                  >
+                    {text}
+                  </span>
+                  <.link
+                    navigate={~p"/pages/#{@page}/records/#{record.id}"}
+                    class={["record-open", MapSet.member?(@record_pages, record.id) && "has-page"]}
+                    id={"open-record-#{record.id}"}
+                  >
+                    <.icon name="hero-arrow-up-right" class="size-3" /> Open
+                  </.link>
+                </div>
+              </:card>
+            </Cardbox.Narabe.board>
             <div :if={@view.type == "calendar"} class="database-calendar">
               <Cardbox.Koyomi.calendar id="db-calendar" view={@view} on_change="db_day" months={2} />
               <div class="database-day">
                 <p :if={is_nil(@day)} class="field-hint">Pick a day for its records.</p>
                 <p :if={@day} class="eyebrow">{Calendar.strftime(@day, "%A, %-d %B")}</p>
                 <ul :if={@day} class="database-day-list">
-                  <li :for={record <- @day_records}>{record_title(@collection, record)}</li>
+                  <li :for={record <- @day_records}>
+                    <.link navigate={~p"/pages/#{@page}/records/#{record.id}"}>
+                      {record_title(@collection, record)}
+                    </.link>
+                  </li>
                   <li :if={@day_records == []} class="field-hint">Nothing on this day.</li>
                 </ul>
               </div>
@@ -1111,7 +1124,14 @@ defmodule NotebookWeb.NotebookLive do
           <div class="page-heading">
             <p class="eyebrow">{kind_name(@page.kind)} · shared live</p>
             <.page_title page={@page} can_edit?={@can_edit?} upload={@uploads[:page_icon]} />
-            <p>{kind_hint(@page.kind)}</p>
+            <.page_description page={@page} can_edit?={@can_edit?} />
+            <.live_component
+              :if={@page.record_of_id}
+              module={NotebookWeb.RecordFieldsComponent}
+              id="record-fields"
+              page={@page}
+              scope={@current_scope}
+            />
           </div>
           <div
             id="table-frame"
@@ -1151,6 +1171,14 @@ defmodule NotebookWeb.NotebookLive do
           <div class="page-heading">
             <p class="eyebrow">Shared page</p>
             <.page_title page={@page} can_edit?={@can_edit?} upload={@uploads[:page_icon]} />
+            <.page_description page={@page} can_edit?={@can_edit?} />
+            <.live_component
+              :if={@page.record_of_id}
+              module={NotebookWeb.RecordFieldsComponent}
+              id="record-fields"
+              page={@page}
+              scope={@current_scope}
+            />
             <p :if={@live_action == :show}>
               <span :if={@page.author} class="page-byline">By {@page.author.name} ·</span>
               Updated {Calendar.strftime(@page.updated_at, "%-d %B %Y")}
@@ -1381,7 +1409,12 @@ defmodule NotebookWeb.NotebookLive do
         do: Databases.records(socket.assigns.current_scope, collection, view),
         else: []
 
-    assign(socket, views: views, view: view, records: records)
+    assign(socket,
+      views: views,
+      view: view,
+      records: records,
+      record_pages: Databases.records_with_pages(socket.assigns.page)
+    )
   end
 
   defp reload_database(%{assigns: %{collection: collection, view: view}} = socket) do
@@ -1389,6 +1422,10 @@ defmodule NotebookWeb.NotebookLive do
     |> assign(collection: Box.get_collection!(collection.id))
     |> show_view(view && view.id)
   end
+
+  # The table's grid, of its view: the view's columns changed (by
+  # someone else, saved) show in it, except what the person has changed.
+  defp grid_id(collection, view), do: "cardbox-#{collection.id}-#{view.id}"
 
   defp view_icon(type) do
     case List.keyfind(Databases.view_types(), type, 0) do
@@ -1402,11 +1439,13 @@ defmodule NotebookWeb.NotebookLive do
   defp upload_error(:not_accepted), do: "not a file it takes"
   defp upload_error(error), do: to_string(error)
 
-  defp record_title(collection, record) do
-    case Enum.find(collection.fields, &(&1.type == "text")) do
-      nil -> "Untitled"
-      field -> record.data[field.key] || "Untitled"
-    end
+  defp record_title(collection, record), do: Databases.record_title(collection, record)
+
+  # A board card's values: its view's card fields, as Cardbox's own card
+  # shows them.
+  defp card_values(collection, view, record, people) do
+    for {field, text} <- Cardbox.Narabe.card_values(collection, view, record, people),
+        do: {field.name, text}
   end
 
   defp maximize_buttons(assigns) do
@@ -1713,12 +1752,45 @@ defmodule NotebookWeb.NotebookLive do
   defp kind_name("database"), do: "DATABASE"
   defp kind_name(_text), do: "PAGE"
 
+  attr :page, Page, required: true
+  attr :can_edit?, :boolean, required: true
+
+  # The lines under a page's title: its own description, which its editors
+  # write in place (saved as they leave it), with its kind's hint until
+  # they do; its readers see the description, or nothing.
+  defp page_description(assigns) do
+    ~H"""
+    <form
+      :if={@can_edit?}
+      id="page-description"
+      class="page-description"
+      phx-change="describe"
+      phx-submit="describe"
+    >
+      <textarea
+        name="description"
+        rows="1"
+        maxlength="1000"
+        aria-label="Description"
+        placeholder={kind_hint(@page.kind) || "Add a description…"}
+        phx-debounce="blur"
+      >{@page.description}</textarea>
+    </form>
+    <p :if={not @can_edit? and @page.description} class="page-description" id="page-description">
+      {@page.description}
+    </p>
+    """
+  end
+
   defp kind_hint("board"),
     do: "Notes and the arrows between them. Everyone here moves them together, agents too."
 
   defp kind_hint("table"),
     do:
       "Rows everyone here edits together, agents too. Each change shows in the color of who made it."
+
+  defp kind_hint("database"),
+    do: "Records with the fields you give them, seen as a table, a board, a calendar or a chart."
 
   defp kind_hint(_text), do: nil
 
@@ -2113,6 +2185,18 @@ defmodule NotebookWeb.NotebookLive do
     end
   end
 
+  # The page's description, written in place under its title.
+  def handle_event("describe", %{"description" => text}, socket) do
+    if String.trim(text) == String.trim(socket.assigns.page.description || "") do
+      {:noreply, socket}
+    else
+      case act_on_page(socket, Notebook.Actions.DescribePage, %{description: text}, nil) do
+        {:error, message, socket} -> {:noreply, put_flash(socket, :error, message)}
+        socket -> {:noreply, socket}
+      end
+    end
+  end
+
   # The Share dialog (NotebookWeb.ShareComponent).
   def handle_event("share_open", _params, socket), do: {:noreply, assign(socket, sharing?: true)}
 
@@ -2149,16 +2233,16 @@ defmodule NotebookWeb.NotebookLive do
     end
   end
 
-  def handle_event("db_new_field", _params, socket),
-    do:
-      {:noreply,
-       assign(socket, field_form: to_form(%{"name" => "", "type" => "text"}, as: :field))}
+  # A database's fields (NotebookWeb.DatabaseFieldsComponent).
+  def handle_event("db_new_field", _params, socket) do
+    NotebookWeb.DatabaseFieldsComponent.open(:new)
+    {:noreply, socket}
+  end
 
-  def handle_event("db_cancel_field", _params, socket),
-    do: {:noreply, assign(socket, field_form: nil)}
-
-  def handle_event("db_field_change", %{"field" => params}, socket),
-    do: {:noreply, assign(socket, field_form: to_form(params, as: :field))}
+  def handle_event("db_fields", _params, socket) do
+    NotebookWeb.DatabaseFieldsComponent.open(:list)
+    {:noreply, socket}
+  end
 
   def handle_event("db_new_attach", _params, socket) do
     %{collection: collection, current_scope: scope} = socket.assigns
@@ -2224,20 +2308,6 @@ defmodule NotebookWeb.NotebookLive do
     end
   end
 
-  def handle_event("db_add_field", %{"field" => params}, socket) do
-    args =
-      params
-      |> Map.take(~w(format currency date done))
-      |> Map.reject(fn {_key, value} -> value in [nil, ""] end)
-      |> Map.merge(%{"page_id" => socket.assigns.page.id, "name" => params["name"] || ""})
-      |> Map.put("type", params["type"])
-
-    case NotebookWeb.Act.act(socket.assigns.current_scope, Notebook.Actions.AddField, args) do
-      {:ok, _receipt} -> {:noreply, socket |> assign(field_form: nil) |> reload_database()}
-      {:error, reason} -> {:noreply, put_flash(socket, :error, Issho.Action.message(reason))}
-    end
-  end
-
   def handle_event("db_move", params, socket) do
     %{collection: collection, view: view, current_scope: scope} = socket.assigns
 
@@ -2276,15 +2346,39 @@ defmodule NotebookWeb.NotebookLive do
     {:noreply, assign(socket, charts: Charts.embeddable(socket.assigns.current_scope, page))}
   end
 
+  # A change to the database of this record's page: its fields.
+  def handle_info(
+        {:cardbox, %Cardbox.Event{collection_id: id}},
+        %{assigns: %{record_collection_id: id}} = socket
+      )
+      when is_integer(id) do
+    NotebookWeb.RecordFieldsComponent.refresh()
+
+    # Its record renamed is the page renamed (Notebook.Databases.record_retitled/2).
+    case Pages.get(socket.assigns.current_scope, socket.assigns.page.id) do
+      %Page{title: title} = page when title != socket.assigns.page.title ->
+        {:noreply, assign(socket, page: page, page_title: title)}
+
+      _same ->
+        {:noreply, socket}
+    end
+  end
+
   # A change to the database, by anyone: its grid, its board, its calendar.
   def handle_info({:cardbox, event}, %{assigns: %{page: %Page{kind: "database"}}} = socket) do
-    Cardbox.Masu.relay(event, "cardbox-#{socket.assigns.collection.id}")
+    %{collection: collection, view: view} = socket.assigns
+    if view, do: Cardbox.Masu.relay(event, grid_id(collection, view))
 
     {:noreply,
      socket
      |> reload_database()
      |> Koyomi.Live.refresh_days("db-calendar")}
   end
+
+  # A database's fields or views changed from their panels: shown at once
+  # (Cardbox's event tells the others).
+  def handle_info(:database_changed, %{assigns: %{page: %Page{kind: "database"}}} = socket),
+    do: {:noreply, reload_database(socket)}
 
   # Published, or taken back, from its dialog: the page's bar says so.
   def handle_info({:agents_changed, %Page{} = page}, socket),

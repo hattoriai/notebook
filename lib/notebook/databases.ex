@@ -13,6 +13,8 @@ defmodule Notebook.Databases do
   alias Notebook.{Pages, Spaces}
   alias Notebook.Pages.Page
 
+  import Ecto.Query, only: [from: 2]
+
   @default_fields [
     %{name: "Name", type: "text"},
     %{name: "Status", type: "status"},
@@ -167,6 +169,48 @@ defmodule Notebook.Databases do
   end
 
   @doc """
+  Changes a view: the page's editors may. Its `name`, its `options` (those
+  of its type, merged with those it has: a board's `group_by` and
+  `card_fields`, a calendar's `date_field`, a table's `hidden` columns, a
+  chart's `kind`, `x`, `y` and `color`), and its `query` (its filter and
+  sorts, `Cardbox.Query`'s format), which every person who opens it sees.
+  """
+  def update_view(scope, collection, view_id, params) do
+    params = stringify(params)
+
+    case view_of(collection, view_id) do
+      nil ->
+        {:error, "No such view."}
+
+      view ->
+        Box.update_view(collection, view, view_attrs(view, params), actor: scope)
+    end
+  end
+
+  # A view's new name, its options merged with those it has, its query.
+  defp view_attrs(view, params) do
+    options =
+      if is_map(params["options"]), do: Map.merge(view.options, stringify(params["options"]))
+
+    query = if is_map(params["query"]), do: stringify(params["query"])
+
+    %{name: present(params["name"]), options: options, query: query}
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
+  end
+
+  @doc "Deletes a view, but not a database's last: the page's editors may."
+  def delete_view(scope, collection, view_id) do
+    case {view_of(collection, view_id), views(collection)} do
+      {nil, _views} -> {:error, "No such view."}
+      {_view, [_last]} -> {:error, "A database keeps one view at least."}
+      {view, _views} -> Box.delete_view(collection, view, actor: scope)
+    end
+  end
+
+  defp view_of(collection, id),
+    do: Enum.find(views(collection), &(to_string(&1.id) == to_string(id)))
+
+  @doc """
   Adds a field: the page's editors may. A number takes its `format`, and
   a `currency` (`"EUR"`) as money; a repeat its `date` and `done` fields
   (by key), else the database's first date and its first status or
@@ -180,8 +224,15 @@ defmodule Notebook.Databases do
     )
   end
 
-  defp options(_collection, type, _params) when type in ~w(select multi_select),
-    do: %{choices: []}
+  defp options(_collection, type, params) when type in ~w(select multi_select),
+    do: %{choices: choices(params["choices"]) || []}
+
+  defp options(_collection, "status", params) do
+    case choices(params["choices"]) do
+      nil -> %{}
+      choices -> %{choices: choices}
+    end
+  end
 
   defp options(_collection, "number", params) do
     case params["format"] do
@@ -199,6 +250,118 @@ defmodule Notebook.Databases do
   end
 
   defp options(_collection, _type, _params), do: %{}
+
+  @doc """
+  Changes a field: the page's editors may. Its `name`, its `type` (its
+  values converted, `Cardbox.update_field/4`), a number's `format` and
+  `currency`, and the `choices` of a select, a multi-select or a status
+  (each a name, and maybe its id, color and group: a choice given by its
+  id is renamed, one left out is removed from the records that had it).
+  """
+  def update_field(scope, collection, field_ref, params) do
+    case Cardbox.Collection.field(collection, field_ref) do
+      nil ->
+        {:error, "No field of that name."}
+
+      field ->
+        type = present(params["type"]) || field.type
+        attrs = %{name: present(params["name"]) || field.name, type: type}
+        attrs = put_options(attrs, collection, field, type, params)
+        Box.update_field(collection, field.key, attrs, actor: scope)
+    end
+  end
+
+  # The options a change gives: a field that keeps its type keeps those it
+  # is not given; a new type's are made as a new field's.
+  defp put_options(attrs, collection, %{type: type} = field, type, params) do
+    given =
+      case type do
+        t when t in ~w(select multi_select status) ->
+          case choices(params["choices"]) do
+            nil -> %{}
+            choices -> %{"choices" => choices}
+          end
+
+        "number" ->
+          if present(params["format"]),
+            do: stringify(options(collection, "number", params)),
+            else: %{}
+
+        _ ->
+          %{}
+      end
+
+    if given == %{}, do: attrs, else: Map.put(attrs, :options, Map.merge(field.options, given))
+  end
+
+  # A field that becomes a select, a multi-select or a status with no
+  # choices given takes a choice for each value its records have (Cardbox).
+  defp put_options(attrs, collection, _field, type, params) do
+    retyped =
+      if type in ~w(select multi_select status) and choices(params["choices"]) == nil,
+        do: %{},
+        else: options(collection, type, params)
+
+    case retyped do
+      options when options == %{} -> attrs
+      options -> Map.put(attrs, :options, options)
+    end
+  end
+
+  defp stringify(map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
+
+  @doc "Deletes a field, and its values in every record: the page's editors may."
+  def delete_field(scope, collection, field_ref) do
+    case Cardbox.Collection.field(collection, field_ref) do
+      nil -> {:error, "No field of that name."}
+      field -> Box.delete_field(collection, field.key, actor: scope)
+    end
+  end
+
+  # The choices given, as Cardbox takes them: a list of names, or of maps
+  # (a form's, indexed), without the blank ones; nil if none were given.
+  defp choices(nil), do: nil
+
+  defp choices(choices) when is_map(choices) do
+    choices
+    |> Enum.sort_by(fn {index, _choice} -> to_integer(index) end)
+    |> Enum.map(&elem(&1, 1))
+    |> choices()
+  end
+
+  defp choices(choices) when is_list(choices) do
+    for choice <- choices, choice = choice(choice), choice != nil, do: choice
+  end
+
+  defp choices(_choices), do: nil
+
+  defp choice(name) when is_binary(name), do: choice(%{"name" => name})
+
+  defp choice(%{} = choice) do
+    choice = stringify(choice)
+
+    case String.trim(to_string(choice["name"] || "")) do
+      "" ->
+        nil
+
+      name ->
+        choice
+        |> Map.take(~w(id color group))
+        |> Map.reject(fn {_key, value} -> value in [nil, ""] end)
+        |> Map.put("name", name)
+    end
+  end
+
+  defp choice(_choice), do: nil
+
+  defp to_integer(index) when is_integer(index), do: index
+
+  defp to_integer(index) do
+    case Integer.parse(to_string(index)) do
+      {n, _rest} -> n
+      :error -> 0
+    end
+  end
 
   defp currency(code) when is_binary(code), do: code |> String.trim() |> String.upcase()
   defp currency(_code), do: "EUR"
@@ -276,6 +439,135 @@ defmodule Notebook.Databases do
         discard_files(files)
         {:error, "No such record or file field."}
     end
+  end
+
+  ## A record's page
+
+  @doc "The title of a record: its first text field's value."
+  def record_title(collection, record) do
+    case Cardbox.Collection.title_field(collection) do
+      nil -> "Untitled"
+      field -> present(record.data[field.key]) || "Untitled"
+    end
+  end
+
+  @doc "The page of a database's record, if it has one: `{database_page, record_id}`."
+  def record_page(%Page{id: id}, record_id) do
+    Notebook.Repo.get_by(Page, record_of_id: id, record_id: to_integer(record_id))
+  end
+
+  @doc "The ids of the database's records that have a page, as a MapSet."
+  def records_with_pages(%Page{id: id}) do
+    from(p in Page, where: p.record_of_id == ^id and is_nil(p.archived_at), select: p.record_id)
+    |> Notebook.Repo.all()
+    |> MapSet.new()
+  end
+
+  @doc """
+  A record's page: the one it has, or a new one of a kind (`"text"`,
+  `"board"`, `"table"` or `"database"`), titled as the record, in the
+  database's place. The database's editors make it; its readers open the
+  one it has.
+  """
+  def open_record(scope, %Page{kind: "database"} = database, record_id, kind \\ "text") do
+    collection = collection(database)
+    record = record_in(collection, record_id)
+
+    cond do
+      record == nil ->
+        {:error, "That record is gone."}
+
+      page = record_page(database, record.id) ->
+        {:ok, restored(page)}
+
+      not editable?(scope, database) ->
+        {:error, "Nothing is written about this record yet."}
+
+      true ->
+        new_record_page(scope, database, collection, record, kind)
+    end
+  end
+
+  defp new_record_page(scope, database, collection, record, kind) do
+    attrs = %{
+      "title" => String.slice(record_title(collection, record), 0, 160),
+      "kind" => kind,
+      "space_id" => database.space_id,
+      "folder_id" => database.folder_id
+    }
+
+    case Pages.create(scope, attrs, record_of: {database, record.id}) do
+      # Someone made it meanwhile: theirs.
+      {:error, %Ecto.Changeset{}} = error -> record_page(database, record.id) |> made(error)
+      result -> result
+    end
+  end
+
+  defp made(nil, error), do: error
+  defp made(page, _error), do: {:ok, page}
+
+  defp record_in(nil, _id), do: nil
+  defp record_in(collection, id), do: Box.get(collection, to_integer(id))
+
+  # A record's page archived with its record comes back with it.
+  defp restored(%Page{archived_at: nil} = page), do: page
+
+  defp restored(page),
+    do: page |> Ecto.Changeset.change(archived_at: nil) |> Notebook.Repo.update!()
+
+  @doc """
+  The record of a record's page, and its database: `{database_page,
+  collection, record}`, or nil.
+  """
+  def record_of(%Page{record_of_id: nil}), do: nil
+
+  def record_of(%Page{record_of_id: id, record_id: record_id}) do
+    with %Page{} = database <- Pages.fetch(id),
+         %Cardbox.Collection{} = collection <- collection(database),
+         %Cardbox.Record{} = record <- Box.get(collection, record_id) do
+      {database, collection, record}
+    else
+      _ -> nil
+    end
+  end
+
+  @doc false
+  # A record's page renamed (Pages.update/3): its record takes the title.
+  def retitle_record(scope, %Page{} = page) do
+    with {_database, collection, record} <- record_of(page),
+         %Cardbox.Field{} = field <- Cardbox.Collection.title_field(collection),
+         false <- record.data[field.key] == page.title do
+      Box.update(collection, record.id, %{field.key => page.title}, actor: scope)
+    end
+
+    :ok
+  end
+
+  @doc false
+  # A record renamed (Notebook.Cardbox.after_update/4): its page takes the
+  # title.
+  def record_retitled(%Cardbox.Collection{owner_type: "page", owner_id: id} = collection, record) do
+    title = String.slice(record_title(collection, record), 0, 160)
+
+    with %Page{} = page <- record_page(%Page{id: to_integer(id)}, record.id),
+         false <- page.title == title,
+         {:ok, page} <- page |> Ecto.Changeset.change(title: title) |> Notebook.Repo.update() do
+      Pages.changed(page)
+    end
+
+    :ok
+  end
+
+  def record_retitled(_collection, _record), do: :ok
+
+  @doc false
+  # Records deleted: their pages go to the Archive, and come back with an
+  # undo (open_record/4 restores them).
+  def records_deleted(%Page{id: id}, record_ids) do
+    from(p in Page, where: p.record_of_id == ^id and p.record_id in ^record_ids)
+    |> Notebook.Repo.update_all(set: [archived_at: DateTime.utc_now(:second)])
+
+    :ok
   end
 
   @doc "Whether the scope may change the database: its page's editors."

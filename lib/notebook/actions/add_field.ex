@@ -6,7 +6,8 @@ defmodule Notebook.Actions.AddField do
     Adds a field to a database page, as the person you work for (they edit
     the page): its name, and its type; a number's format (and a currency's
     code), a repeat's date and done fields (their keys, the page's own
-    unless given).
+    unless given), the choices of a select, a multi-select or a status
+    (each a name, and maybe its color and status group: todo, doing, done).
     """
 
   arg(:page_id, :integer,
@@ -26,6 +27,18 @@ defmodule Notebook.Actions.AddField do
   arg(:date, :string, max_length: 60, description: "A repeat's date field")
   arg(:done, :string, max_length: 60, description: "A repeat's done field")
 
+  arg(
+    :choices,
+    {:array,
+     {:object,
+      [
+        {:name, :string, required: true},
+        {:color, {:enum, Cardbox.Choice.colors()}, []},
+        {:group, {:enum, Cardbox.Choice.groups()}, description: "A status's group"}
+      ]}},
+    description: "The choices of a select, a multi-select or a status"
+  )
+
   alias Notebook.Actions
 
   @impl Issho.Action
@@ -34,7 +47,8 @@ defmodule Notebook.Actions.AddField do
   @impl Issho.Action
   def run(%{page_id: id} = args, invocation) do
     params =
-      for {key, value} <- Map.take(args, [:name, :type, :format, :currency, :date, :done]),
+      for {key, value} <-
+            Map.take(args, [:name, :type, :format, :currency, :date, :done, :choices]),
           into: %{},
           do: {to_string(key), value}
 

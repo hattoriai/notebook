@@ -183,7 +183,13 @@ defmodule Notebook.Tools.ReadDatabase do
          "views" =>
            for(
              view <- Databases.views(collection),
-             do: %{"name" => view.name, "type" => view.type}
+             do: %{
+               "id" => view.id,
+               "name" => view.name,
+               "type" => view.type,
+               "options" => view.options,
+               "query" => view.query
+             }
            ),
          "people" => Databases.people(page),
          "records" => Enum.map(records, &T.record(collection, &1))

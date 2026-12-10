@@ -85,7 +85,7 @@ defmodule Notebook.MixProject do
       {:issho, "~> 0.6"},
       {:kotoba, "~> 0.9"},
       {:hakushi, "~> 0.7"},
-      {:masu, "~> 0.9.1"},
+      {:masu, "~> 0.10.1"},
       {:sake, "~> 0.6.1"},
       {:koyomi, "~> 0.2.1"},
       {:fude, "~> 0.8"},
@@ -94,7 +94,7 @@ defmodule Notebook.MixProject do
       {:chime, "~> 0.1"},
       {:erabi, "~> 0.3"},
       {:oban, "~> 2.20"},
-      {:cardbox, "~> 0.2"},
+      {:cardbox, "~> 0.4"},
       {:sekisho, "~> 0.2.0"},
       {:narabe, "~> 0.2"},
       # The notebook's secrets, encrypted in the database (Notebook.Vault).

@@ -88,6 +88,7 @@ defmodule NotebookWeb.Router do
       live "/pages/new", NotebookLive, :new
       live "/pages/:id", NotebookLive, :show
       live "/pages/:id/edit", NotebookLive, :edit
+      live "/pages/:id/records/:record_id", RecordLive, :show
       live "/spaces/new", SpaceLive, :new
       live "/spaces/:id", SpaceLive, :show
       live "/spaces/:id/folders/:folder_id", SpaceLive, :folder

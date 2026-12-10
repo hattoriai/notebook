@@ -1,0 +1,356 @@
+defmodule NotebookWeb.RecordFieldsComponent do
+  @moduledoc """
+  On a record's page, of whatever kind: its database (a link back) and
+  the record's fields, as its database's editors change them in place, a
+  field at a time, through the same action as the table's
+  (`UpdateRecords`). Its readers see the values.
+
+  The LiveView of the page follows the database's collection, and gives
+  this its changes (`refresh/1`).
+  """
+  use NotebookWeb, :live_component
+
+  alias Cardbox.{Field, Type}
+  alias Notebook.Databases
+
+  @doc "Reads the record again (someone changed it)."
+  def refresh(id \\ "record-fields"), do: send_update(__MODULE__, id: id, refresh: true)
+
+  @impl true
+  def update(%{refresh: true}, socket), do: {:ok, load(socket)}
+
+  def update(assigns, socket),
+    do: {:ok, socket |> assign(assigns) |> assign_new(:error, fn -> nil end) |> load()}
+
+  defp load(socket) do
+    case Databases.record_of(socket.assigns.page) do
+      {database, collection, record} ->
+        assign(socket,
+          database: database,
+          collection: collection,
+          record: record,
+          people: Databases.people(database),
+          can_edit?: Databases.editable?(socket.assigns.scope, database)
+        )
+
+      nil ->
+        assign(socket, database: nil, record: nil)
+    end
+  end
+
+  @impl true
+  def handle_event("change", %{"_target" => ["record", key]} = params, socket) do
+    field = Cardbox.Collection.field(socket.assigns.collection, key)
+
+    if field && editable?(field),
+      do: save(socket, field, value(field, get_in(params, ["record", key]))),
+      else: {:noreply, socket}
+  end
+
+  def handle_event("change", _params, socket), do: {:noreply, socket}
+
+  # A field's new value: the same action as the table's.
+  defp save(%{assigns: %{record: record}} = socket, field, value) do
+    if value == record.data[field.key] do
+      {:noreply, socket}
+    else
+      change = %{id: record.id, values: %{field.key => value}}
+      args = %{page_id: socket.assigns.database.id, changes: [change]}
+
+      case NotebookWeb.Act.act(socket.assigns.scope, Notebook.Actions.UpdateRecords, args) do
+        {:ok, _receipt} -> {:noreply, socket |> assign(error: nil) |> load()}
+        {:error, reason} -> {:noreply, assign(socket, error: Issho.Action.message(reason))}
+      end
+    end
+  end
+
+  # The value a field's input gives, as the record keeps it.
+  defp value(_field, value) when value in [nil, ""], do: nil
+  defp value(%Field{type: "checkbox"}, value), do: value == "true"
+
+  defp value(%Field{type: "multi_select"}, values) when is_list(values) do
+    case Enum.reject(values, &(&1 == "")) do
+      [] -> nil
+      ids -> ids
+    end
+  end
+
+  defp value(%Field{type: "number"}, value) do
+    case Float.parse(value) do
+      {number, _rest} -> if number == trunc(number), do: trunc(number), else: number
+      :error -> value
+    end
+  end
+
+  defp value(_field, value), do: value
+
+  # The fields the panel changes; the others it shows.
+  defp editable?(%Field{type: type}),
+    do: type in ~w(text url email phone number checkbox date select status multi_select person)
+
+  defp time?(%Field{options: options}), do: options["time"] == true
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div id={@id}>
+      <section :if={@record} class="record-of" aria-label="Its record">
+        <div class="record-of-head">
+          <.icon name="hero-circle-stack" class="size-4" /> A record of
+          <.link navigate={~p"/pages/#{@database}"} id="record-database">{@database.title}</.link>
+        </div>
+        <.form for={%{}} as={:record} id="record-fields-form" phx-change="change" phx-target={@myself}>
+          <dl class="record-fields">
+            <%= for field <- @collection.fields, not Type.system?(field.type) do %>
+              <dt>
+                <.icon
+                  name={NotebookWeb.DatabaseFieldsComponent.type_icon(field.type)}
+                  class="size-4"
+                />
+                {field.name}
+              </dt>
+              <dd id={"record-field-#{field.key}"}>
+                <.field_input
+                  :if={@can_edit? and editable?(field)}
+                  field={field}
+                  value={@record.data[field.key]}
+                  people={@people}
+                />
+                <.field_value
+                  :if={not @can_edit? or not editable?(field)}
+                  field={field}
+                  record={@record}
+                  collection={@collection}
+                  people={@people}
+                />
+              </dd>
+            <% end %>
+          </dl>
+        </.form>
+        <p :if={@error} class="field-error" role="alert">{@error}</p>
+      </section>
+    </div>
+    """
+  end
+
+  attr :field, Field, required: true
+  attr :value, :any, default: nil
+  attr :people, :list, required: true
+
+  defp field_input(%{field: %Field{type: "checkbox"}} = assigns) do
+    ~H"""
+    <input type="hidden" name={"record[#{@field.key}]"} value="false" />
+    <input
+      type="checkbox"
+      name={"record[#{@field.key}]"}
+      value="true"
+      checked={@value == true}
+      aria-label={@field.name}
+    />
+    """
+  end
+
+  defp field_input(%{field: %Field{type: type}} = assigns) when type in ~w(select status) do
+    ~H"""
+    <select name={"record[#{@field.key}]"} aria-label={@field.name}>
+      <option value="">—</option>
+      <option
+        :for={choice <- Field.choices(@field)}
+        value={choice["id"]}
+        selected={@value == choice["id"]}
+      >
+        {choice["name"]}
+      </option>
+    </select>
+    """
+  end
+
+  defp field_input(%{field: %Field{type: "multi_select"}} = assigns) do
+    assigns = assign(assigns, :chosen, List.wrap(assigns.value))
+
+    ~H"""
+    <input type="hidden" name={"record[#{@field.key}][]"} value="" />
+    <label :for={choice <- Field.choices(@field)} class="record-choice">
+      <input
+        type="checkbox"
+        name={"record[#{@field.key}][]"}
+        value={choice["id"]}
+        checked={choice["id"] in @chosen}
+        class="sr-only"
+      />
+      <span
+        class={["cardbox-choice", choice["id"] not in @chosen && "is-off"]}
+        data-color={choice["color"]}
+      >
+        {choice["name"]}
+      </span>
+    </label>
+    <span :if={Field.choices(@field) == []} class="record-empty">No options yet</span>
+    """
+  end
+
+  defp field_input(%{field: %Field{type: "person"}} = assigns) do
+    ~H"""
+    <select name={"record[#{@field.key}]"} aria-label={@field.name}>
+      <option value="">—</option>
+      <option :for={person <- @people} value={person.id} selected={@value == person.id}>
+        {person.name}
+      </option>
+    </select>
+    """
+  end
+
+  defp field_input(%{field: %Field{type: "date"}} = assigns) do
+    ~H"""
+    <input
+      type={if time?(@field), do: "datetime-local", else: "date"}
+      name={"record[#{@field.key}]"}
+      value={@value}
+      aria-label={@field.name}
+    />
+    """
+  end
+
+  defp field_input(%{field: %Field{type: "number"}} = assigns) do
+    assigns = assign(assigns, unit: unit(assigns.field))
+
+    ~H"""
+    <input
+      type="number"
+      step="any"
+      name={"record[#{@field.key}]"}
+      value={@value}
+      aria-label={@field.name}
+      placeholder="Empty"
+      phx-debounce="blur"
+    />
+    <span :if={@unit} class="record-unit">{@unit}</span>
+    """
+  end
+
+  defp field_input(assigns) do
+    ~H"""
+    <input
+      data-1p-ignore
+      type={input_type(@field.type)}
+      name={"record[#{@field.key}]"}
+      value={@value}
+      aria-label={@field.name}
+      placeholder="Empty"
+      phx-debounce="blur"
+    />
+    """
+  end
+
+  defp input_type("url"), do: "url"
+  defp input_type("email"), do: "email"
+  defp input_type("phone"), do: "tel"
+  defp input_type(_type), do: "text"
+
+  attr :field, Field, required: true
+  attr :record, :any, required: true
+  attr :collection, :any, required: true
+  attr :people, :list, required: true
+
+  defp field_value(%{field: %Field{type: "file"}} = assigns) do
+    assigns = assign(assigns, files: assigns.record.data[assigns.field.key] || [])
+
+    ~H"""
+    <a :for={file <- @files} href={file["url"]} class="cardbox-file" target="_blank" rel="noopener">
+      {file["name"]}
+    </a>
+    <span :if={@files == []} class="record-empty">Empty</span>
+    """
+  end
+
+  defp field_value(%{field: %Field{type: type}} = assigns)
+       when type in ~w(select status multi_select) do
+    chosen = List.wrap(assigns.record.data[assigns.field.key])
+
+    assigns =
+      assign(assigns,
+        chosen: chosen,
+        shown: Enum.filter(Field.choices(assigns.field), &(&1["id"] in chosen))
+      )
+
+    ~H"""
+    <span
+      :for={choice <- @shown}
+      class="cardbox-choice"
+      data-color={choice["color"]}
+    >
+      {choice["name"]}
+    </span>
+    <span :if={@chosen == []} class="record-empty">Empty</span>
+    """
+  end
+
+  defp field_value(assigns) do
+    assigns =
+      assign(assigns,
+        text: text(assigns.field, assigns.record, assigns.collection, assigns.people)
+      )
+
+    ~H"""
+    <span :if={@text not in [nil, ""]}>{@text}</span>
+    <span :if={@text in [nil, ""]} class="record-empty">Empty</span>
+    """
+  end
+
+  # A value as words: a person by name, a box ticked or not, the others
+  # as the record's map has them.
+  defp text(%Field{type: "person"} = field, record, _collection, people) do
+    id = record.data[field.key]
+    Enum.find_value(people, id, &(&1.id == id && &1.name))
+  end
+
+  defp text(%Field{type: "checkbox"} = field, record, _collection, _people),
+    do: if(record.data[field.key], do: "Yes", else: "No")
+
+  defp text(%Field{type: "number"} = field, record, _collection, _people) do
+    case record.data[field.key] do
+      n when is_number(n) ->
+        case unit(field) do
+          nil -> grouped(n)
+          "%" -> grouped(n) <> "%"
+          code -> grouped(n) <> " " <> code
+        end
+
+      _other ->
+        nil
+    end
+  end
+
+  defp text(field, record, collection, _people) do
+    case Cardbox.Record.to_map(record, collection)[field.name] do
+      value when is_binary(value) or is_number(value) -> to_string(value)
+      nil -> nil
+      value when is_list(value) -> Enum.map_join(value, ", ", &to_string/1)
+      value -> inspect(value)
+    end
+  end
+
+  # What a number is in: a percent number is the percentage (50 is 50%),
+  # money its currency.
+  defp unit(%Field{options: %{"format" => "percent"}}), do: "%"
+  defp unit(%Field{options: %{"format" => "currency", "currency" => code}}), do: code
+  defp unit(_field), do: nil
+
+  # A number with its thousands apart: 380000 is 380,000.
+  defp grouped(n) do
+    [int | frac] = n |> to_string() |> String.split(".", parts: 2)
+
+    {sign, int} =
+      if String.starts_with?(int, "-"), do: {"-", String.slice(int, 1..-1//1)}, else: {"", int}
+
+    int =
+      int
+      |> String.reverse()
+      |> String.graphemes()
+      |> Enum.chunk_every(3)
+      |> Enum.map_join(",", &Enum.join/1)
+      |> String.reverse()
+
+    Enum.join([sign <> int | frac], ".")
+  end
+end

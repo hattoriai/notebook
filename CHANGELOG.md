@@ -15,7 +15,10 @@ How to deploy a version is in the
 
 ### Upgrading
 
-Nothing to do: the secrets a notebook has still open, with the same
+Two migrations run with the deploy: a page's description, and a
+database record's page. Nothing else to do for them.
+
+The secrets a notebook has still open, with the same
 `NOTEBOOK_VAULT_KEY` (or `SECRET_KEY_BASE`). A secret is written in the
 new format when it is saved, or all at once with
 `Notebook.Secrets.rotate()`. Version 0.2.0 does not read the new format:
@@ -31,6 +34,27 @@ to go back to it, give those secrets again.
   sign-in stays on while no admin can sign in with SSO, and
   `NOTEBOOK_FORCE_PASSWORD_LOGIN=true` turns it back on. See the
   [self-hosting guide](guides/self-hosting.md#single-sign-on-openid-connect).
+- A database's fields are edited in place (**Edit fields**): renamed,
+  given another type, deleted, and the options of a select, a
+  multi-select or a status given their names, colors and groups. A new
+  select takes its options as it is added.
+- A database's views keep a filter and sorts for everyone who opens them,
+  shown as chips under the views, and their settings: a name, a board's
+  field to group by and the fields on its cards, a calendar's date, a
+  table's columns, a chart's kind and fields. A view can be deleted, but
+  a database's last.
+- A database record opens as a page of its own, of any kind (a text, a
+  board, a table or a database): from a table's row menu (**Open**), a
+  board's card or a calendar's day. The page shows the record's fields to
+  change in place, keeps the record's title, has the database's people,
+  and goes to the Archive with its record.
+- A page's description, under its title, written in place by its editors
+  (a board, a table and a database no longer show only their kind's
+  hint).
+- Agents' tools for all of it: `update_field`, `delete_field` and
+  `add_field` with options, `update_view` and `delete_view`, and
+  `describe_page`; `read_database` gives each view's id, options and
+  query.
 
 ### Changed
 
@@ -38,6 +62,25 @@ to go back to it, give those secrets again.
   [Strongbox](https://hex.pm/packages/strongbox): each has a key of its
   own, derived from the vault's key, and is bound to its column. The
   vault's keys, and how they rotate, are as before.
+- The icon picker of a page shows faintly before its heading is hovered.
+- A database's table has no filters of its own: a view's filters are the
+  view bar's (Filter, Sort), saved for everyone and on every kind of view.
+  A click on a column's header still sorts the table, for you alone.
+- A database's table keeps the columns its editors move, resize, hide or
+  pin, in its view, for everyone. Those of a reader stay theirs until
+  they leave. A table open while someone saves a change to its view takes
+  it without losing your place, except what you have changed yourself.
+- A number shows in its unit: in a database's table, a currency number
+  as money in its currency (`¥1,200,000`) and a percent number as the
+  percentage it holds (`50` as `50%`); on a record's page, with its `%`
+  or currency beside it. A chart of a percent number writes `50` as
+  `50%`, where it wrote `5000%`.
+
+### Security
+
+- Updated dependencies with published advisories: Phoenix LiveView
+  1.2.16 (cross-site scripting in `dynamic_tag/1`) and MDEx 0.15.1
+  (CPU exhaustion on crafted Markdown, and a URL filter bypass).
 
 ## [0.2.0] - 2026-11-25
 
