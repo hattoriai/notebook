@@ -94,8 +94,7 @@ defmodule Notebook.MixProject do
       {:chime, "~> 0.1"},
       {:erabi, "~> 0.3"},
       {:oban, "~> 2.20"},
-      # Until 0.4.0 is on Hex (hattoriai/cardbox#9): its release commit.
-      {:cardbox, github: "hattoriai/cardbox", ref: "9bf246ccbda715ee6c1dd747d7630b7a9811a118"},
+      {:cardbox, "~> 0.4"},
       {:sekisho, "~> 0.2.0"},
       {:narabe, "~> 0.2"},
       # The notebook's secrets, encrypted in the database (Notebook.Vault).
