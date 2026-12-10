@@ -92,8 +92,11 @@ headings of the changelog and the tags change only at a release:
    git push origin v0.3.0
    ```
 
-4. Publish a GitHub release of the tag, with the changelog's section as
-   its notes.
+4. The tag publishes its GitHub release, with the changelog's section as
+   its notes (`.github/workflows/release.yml`). The workflow refuses a tag
+   that is not the version of `mix.exs`, has no section in the changelog,
+   or depends on a library from git: a library change is released on Hex
+   before a Notebook release uses it.
 
 ## Style
 

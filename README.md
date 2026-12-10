@@ -98,6 +98,29 @@ Notebook is also a showcase. Each of its parts is an open-source library for Pho
 | [Storehouse](https://github.com/hattoriai/storehouse) | Uploads, on disk or in a bucket |
 | [Sake](https://github.com/hattoriai/sake) | The MCP server your agents connect to |
 
+## Versions and upgrades
+
+Notebook is released in versions, tagged `v0.2.0`, `v0.3.0`... and you
+choose which one your notebook runs. `main` is where the next version is
+made: it may change from one day to the next, so deploy a tag, not `main`.
+
+- **What's new**: each version's [release](https://github.com/hattoriai/notebook/releases)
+  and its section of [CHANGELOG.md](CHANGELOG.md) say what it adds, changes
+  and fixes, and under **Upgrading** what to do, if anything, when you
+  upgrade to it. `[Unreleased]` there is what `main` has that no version
+  has yet.
+- **Which version**: a minor version (0.3.0) brings features, migrations
+  or settings; a patch version (0.2.1) fixes bugs and security problems
+  only, and is always safe to take.
+- **Upgrading**: read the **Upgrading** notes of each version since
+  yours, back up the database, then deploy the new tag
+  (`git checkout v0.3.0 && kamal deploy`). The migrations run with the
+  deploy. The [self-hosting guide](guides/self-hosting.md#upgrade) has
+  the details, and `kamal app exec 'bin/notebook version'` says which
+  version a notebook runs.
+- **Hearing of a new version**: watch the repository on GitHub for
+  releases only (**Watch → Custom → Releases**).
+
 ## Guides
 
 - [A tour of Notebook](guides/tour.md): everything to try in the sample notebook

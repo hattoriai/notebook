@@ -1,0 +1,49 @@
+name: release
+
+# A tag v0.3.0 pushed makes the GitHub release of that version, with its
+# section of CHANGELOG.md as its notes. The tag must be the version of
+# mix.exs, have a section in the changelog, and depend on no library from
+# git: a release is made only of released libraries.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -q "version: \"$version\"" mix.exs \
+            || { echo "::error::mix.exs is not at version $version"; exit 1; }
+          grep -q "^## \[$version\]" CHANGELOG.md \
+            || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+          if grep -nE '(github|git):' mix.exs; then
+            echo "::error::A release depends on released libraries only, not on git"; exit 1
+          fi
+
+      - name: Write the notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[.*\]: / { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          cat notes.md
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Notebook ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md \
+            --verify-tag
