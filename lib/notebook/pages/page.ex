@@ -4,6 +4,8 @@ defmodule Notebook.Pages.Page do
 
   schema "pages" do
     field :title, :string
+    # What it is for, under its title, in its editors' words.
+    field :description, :string
     field :body, Kotoba.Content
     # The page's dates, picked with Koyomi: when it is due, the days it is
     # about, when its writers meet to review it, and how often to come back.
@@ -58,13 +60,24 @@ defmodule Notebook.Pages.Page do
 
   def changeset(page, attrs) do
     page
-    |> cast(attrs, [:title, :body, :due_on, :covers, :revisit, :kind])
+    |> cast(attrs, [:title, :description, :body, :due_on, :covers, :revisit, :kind])
     |> validate_inclusion(:kind, ~w(text board table database))
     |> Koyomi.Changeset.cast_datetime(attrs, :review_at, review_rules().time_zone)
     |> validate_required([:title])
     |> validate_length(:title, max: 160)
+    |> update_change(:description, &blank_description/1)
+    |> validate_length(:description, max: 1000)
     |> Koyomi.Changeset.validate_range(:covers, @covers_rules)
     |> validate_review()
+  end
+
+  defp blank_description(nil), do: nil
+
+  defp blank_description(text) do
+    case String.trim(text) do
+      "" -> nil
+      text -> text
+    end
   end
 
   # A review already in the past stays as it is: only a new time must be

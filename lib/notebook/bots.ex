@@ -57,12 +57,14 @@ defmodule Notebook.Bots do
      ~w(add_node move_node connect_nodes update_node delete_items draw_on_canvas draw_shape add_image
         change_document update_state)},
     {"tables", "Change tables and databases",
-     "Edit cells, add, move and delete rows and records, add fields and views, change charts.",
+     "Edit cells, add, move and delete rows and records, fields and views, change charts.",
      ~w(select_cells edit_cells add_rows delete_rows add_records update_records delete_records
-        move_record add_field add_view change_chart)},
+        move_record add_field update_field delete_field add_view update_view delete_view
+        change_chart)},
     {"pages", "Make and arrange pages",
-     "Make pages, rename and move them, set their due dates, archive and restore them.",
-     ~w(create_page rename_page set_due_date move_page archive_page restore_page click navigate)}
+     "Make pages, rename, describe and move them, set their due dates, archive and restore them.",
+     ~w(create_page rename_page describe_page set_due_date move_page archive_page restore_page
+        click navigate)}
   ]
 
   # The models' list prices, in dollars a million tokens: input, output and

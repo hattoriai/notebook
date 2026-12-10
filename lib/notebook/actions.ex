@@ -10,7 +10,7 @@ defmodule Notebook.Actions do
 
   A page's own (its room, `"page:<id>"`):
 
-    * `RenamePage`, `SetDueDate`, `MovePage`, `ArchivePage`,
+    * `RenamePage`, `DescribePage`, `SetDueDate`, `MovePage`, `ArchivePage`,
       `RestorePage`;
     * a database page's: `AddRecords`, `UpdateRecords`, `DeleteRecords`,
       `MoveRecord`, `AddField`, `UpdateField`, `DeleteField`, `AddView`,
@@ -32,6 +32,7 @@ defmodule Notebook.Actions do
     [
       __MODULE__.CreatePage,
       __MODULE__.RenamePage,
+      __MODULE__.DescribePage,
       __MODULE__.SetDueDate,
       __MODULE__.MovePage,
       __MODULE__.ArchivePage,

@@ -162,6 +162,13 @@ button, a, input { -webkit-tap-highlight-color: transparent; }
 .page-nav a:hover, .reader-actions a:not(.button):hover, .form-actions a:hover { color: var(--accent); }
 .page-heading { padding: 50px 0 36px; }
 .page-heading h1 { font-size: clamp(3rem, 6vw, 5.4rem); margin: 17px 0 24px; }
+/* A page's description, under its title: written in place by its editors. */
+.page-description { max-width: 46rem; margin: 0 0 12px; }
+.page-description textarea { display: block; width: 100%; min-height: 1.6em; padding: 4px 8px; margin-left: -8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 1.2rem; line-height: 1.6; resize: none; field-sizing: content; transition: border-color .15s ease, background .15s ease; }
+.page-description textarea:hover { border-color: var(--rule); }
+.page-description textarea:focus { outline: none; border-color: var(--accent); background: #fbf9f4; color: var(--ink); }
+.page-description textarea::placeholder { color: var(--muted); opacity: .7; }
+p.page-description { color: var(--muted); font-size: 1.2rem; line-height: 1.6; white-space: pre-line; }
 .reader-actions, .form-actions { display: flex; align-items: center; gap: 26px; flex-wrap: wrap; font: 12px ui-sans-serif, system-ui, sans-serif; }
 .reader-actions { padding: 0 0 35px; border-bottom: 1px solid var(--rule); }
 .page-form { display: flex; flex-direction: column; align-items: stretch; gap: 14px; max-width: 900px; }

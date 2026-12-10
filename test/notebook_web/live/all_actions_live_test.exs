@@ -342,6 +342,31 @@ defmodule NotebookWeb.AllActionsLiveTest do
     refute Enum.any?(Databases.views(collection), &(&1.type == "calendar"))
   end
 
+  test "a page's description, written under its title by the person and by the agent", %{
+    conn: conn,
+    hanzo: hanzo,
+    yuki: yuki,
+    db: db
+  } do
+    {:ok, view, html} = live(conn, ~p"/pages/#{db}")
+    assert html =~ "Records with the fields you give them"
+
+    view
+    |> form("#page-description", description: "The books on my shelves.")
+    |> render_change()
+
+    done("describe_page")
+    assert Pages.fetch(db.id).description == "The books on my shelves."
+
+    {:ok, other, _html} = live(log_in_user(build_conn(), yuki), ~p"/pages/#{db}")
+    assert has_element?(other, "p#page-description", "The books on my shelves.")
+
+    assert {:ok, _} =
+             tool("describe_page", %{"page_id" => db.id, "description" => " "}, hanzo)
+
+    assert Pages.fetch(db.id).description == nil
+  end
+
   test "sharing and agents' access are a person's actions only", %{
     conn: conn,
     hanzo: hanzo,

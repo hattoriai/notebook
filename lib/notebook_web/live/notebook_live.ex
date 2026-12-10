@@ -858,7 +858,7 @@ defmodule NotebookWeb.NotebookLive do
           <div class="page-heading">
             <p class="eyebrow">Board · shared live</p>
             <.page_title page={@page} can_edit?={@can_edit?} upload={@uploads[:page_icon]} />
-            <p>{kind_hint(@page.kind)}</p>
+            <.page_description page={@page} can_edit?={@can_edit?} />
           </div>
           <div
             id="board-frame"
@@ -898,9 +898,7 @@ defmodule NotebookWeb.NotebookLive do
           <div class="page-heading">
             <p class="eyebrow">Database · shared live</p>
             <.page_title page={@page} can_edit?={@can_edit?} upload={@uploads[:page_icon]} />
-            <p>
-              Records with the fields you give them, seen as a table, a board, a calendar or a chart.
-            </p>
+            <.page_description page={@page} can_edit?={@can_edit?} />
           </div>
           <div class="database-bar">
             <nav class="database-views" aria-label="Views">
@@ -1069,7 +1067,7 @@ defmodule NotebookWeb.NotebookLive do
           <div class="page-heading">
             <p class="eyebrow">{kind_name(@page.kind)} · shared live</p>
             <.page_title page={@page} can_edit?={@can_edit?} upload={@uploads[:page_icon]} />
-            <p>{kind_hint(@page.kind)}</p>
+            <.page_description page={@page} can_edit?={@can_edit?} />
           </div>
           <div
             id="table-frame"
@@ -1109,6 +1107,7 @@ defmodule NotebookWeb.NotebookLive do
           <div class="page-heading">
             <p class="eyebrow">Shared page</p>
             <.page_title page={@page} can_edit?={@can_edit?} upload={@uploads[:page_icon]} />
+            <.page_description page={@page} can_edit?={@can_edit?} />
             <p :if={@live_action == :show}>
               <span :if={@page.author} class="page-byline">By {@page.author.name} ·</span>
               Updated {Calendar.strftime(@page.updated_at, "%-d %B %Y")}
@@ -1679,12 +1678,45 @@ defmodule NotebookWeb.NotebookLive do
   defp kind_name("database"), do: "DATABASE"
   defp kind_name(_text), do: "PAGE"
 
+  attr :page, Page, required: true
+  attr :can_edit?, :boolean, required: true
+
+  # The lines under a page's title: its own description, which its editors
+  # write in place (saved as they leave it), with its kind's hint until
+  # they do; its readers see the description, or nothing.
+  defp page_description(assigns) do
+    ~H"""
+    <form
+      :if={@can_edit?}
+      id="page-description"
+      class="page-description"
+      phx-change="describe"
+      phx-submit="describe"
+    >
+      <textarea
+        name="description"
+        rows="1"
+        maxlength="1000"
+        aria-label="Description"
+        placeholder={kind_hint(@page.kind) || "Add a description…"}
+        phx-debounce="blur"
+      >{@page.description}</textarea>
+    </form>
+    <p :if={not @can_edit? and @page.description} class="page-description" id="page-description">
+      {@page.description}
+    </p>
+    """
+  end
+
   defp kind_hint("board"),
     do: "Notes and the arrows between them. Everyone here moves them together, agents too."
 
   defp kind_hint("table"),
     do:
       "Rows everyone here edits together, agents too. Each change shows in the color of who made it."
+
+  defp kind_hint("database"),
+    do: "Records with the fields you give them, seen as a table, a board, a calendar or a chart."
 
   defp kind_hint(_text), do: nil
 
@@ -2076,6 +2108,18 @@ defmodule NotebookWeb.NotebookLive do
            :error,
            "#{(agent && agent.name) || "That agent"} may not be asked here."
          )}
+    end
+  end
+
+  # The page's description, written in place under its title.
+  def handle_event("describe", %{"description" => text}, socket) do
+    if String.trim(text) == String.trim(socket.assigns.page.description || "") do
+      {:noreply, socket}
+    else
+      case act_on_page(socket, Notebook.Actions.DescribePage, %{description: text}, nil) do
+        {:error, message, socket} -> {:noreply, put_flash(socket, :error, message)}
+        socket -> {:noreply, socket}
+      end
     end
   end
 
