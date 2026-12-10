@@ -56,7 +56,7 @@ defmodule NotebookWeb.AllActionsLiveTest do
     event
   end
 
-  # The table's grid, whose id follows its view's settings.
+  # The table's grid, of its view.
   defp grid(view, collection) do
     [id] =
       Regex.run(~r/id="(cardbox-#{collection.id}-[0-9-]+)"/, render(view),
@@ -359,6 +359,39 @@ defmodule NotebookWeb.AllActionsLiveTest do
     done("delete_view")
     refute has_element?(view, "#view-#{calendar.id}")
     refute Enum.any?(Databases.views(collection), &(&1.type == "calendar"))
+  end
+
+  test "a table's columns moved, resized and pinned are the view's, for everyone; a reader's are theirs",
+       %{conn: conn, yuki: yuki, db: db, collection: collection} do
+    table = Enum.find(Databases.views(collection), &(&1.type == "table"))
+    {:ok, view, _html} = live(conn, ~p"/pages/#{db}")
+    id = grid(view, collection)
+
+    layout = fn view, params ->
+      view |> element("#" <> id) |> render_hook("masu:layout", params)
+    end
+
+    layout.(view, %{
+      "order" => ["status", "name"],
+      "widths" => %{"name" => 320},
+      "pinned" => %{"name" => "start"}
+    })
+
+    options = Box.get_view(collection, table.id).options
+    assert ["status", "name" | _] = options["columns"]
+    assert options["widths"]["name"] == 320
+    assert options["pinned"] == %{"name" => "start"}
+
+    # The grid stays the same grid, and shows the view's layout.
+    assert grid(view, collection) == id
+    # (Name pinned to the start shows first.)
+    assert [%{"key" => "name", "pinned" => "start", "width" => 320}, %{"key" => "status"} | _] =
+             grid_config(view, collection)["columns"]
+
+    # A commenter's layout is theirs, until they leave.
+    {:ok, other, _html} = live(log_in_user(build_conn(), yuki), ~p"/pages/#{db}")
+    layout.(other, %{"widths" => %{"name" => 120}})
+    assert Box.get_view(collection, table.id).options["widths"]["name"] == 320
   end
 
   test "a page's description, written under its title by the person and by the agent", %{

@@ -66,6 +66,13 @@ to go back to it, give those secrets again.
 - A database's table has no filters of its own: a view's filters are the
   view bar's (Filter, Sort), saved for everyone and on every kind of view.
   A click on a column's header still sorts the table, for you alone.
+- A database's table keeps the columns its editors move, resize, hide or
+  pin, in its view, for everyone. Those of a reader stay theirs until
+  they leave. A table open while someone saves a change to its view takes
+  it without losing your place, except what you have changed yourself.
+- In a database's table, a currency number shows as money in its
+  currency (`¥1,200,000`), and a percent number as a percentage
+  (`0.125` as `12.5%`, as charts show it).
 
 ### Security
 

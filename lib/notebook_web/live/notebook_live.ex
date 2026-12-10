@@ -1047,6 +1047,7 @@ defmodule NotebookWeb.NotebookLive do
               actor={@current_scope}
               people={@people}
               filterable={false}
+              save_layout={@can_edit?}
               searchable
               height="32rem"
             >
@@ -1422,13 +1423,9 @@ defmodule NotebookWeb.NotebookLive do
     |> show_view(view && view.id)
   end
 
-  # The table's grid, by its view's settings: Masu takes its columns when
-  # it mounts (then they are the person's), so a view whose columns change
-  # is a new grid.
-  defp grid_id(collection, view) do
-    fields = for f <- collection.fields, do: {f.key, f.name, f.type}
-    "cardbox-#{collection.id}-#{view.id}-#{:erlang.phash2({view.options, fields})}"
-  end
+  # The table's grid, of its view: the view's columns changed (by
+  # someone else, saved) show in it, except what the person has changed.
+  defp grid_id(collection, view), do: "cardbox-#{collection.id}-#{view.id}"
 
   defp view_icon(type) do
     case List.keyfind(Databases.view_types(), type, 0) do
