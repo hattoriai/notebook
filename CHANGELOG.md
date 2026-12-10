@@ -67,6 +67,12 @@ to go back to it, give those secrets again.
   view bar's (Filter, Sort), saved for everyone and on every kind of view.
   A click on a column's header still sorts the table, for you alone.
 
+### Security
+
+- Updated dependencies with published advisories: Phoenix LiveView
+  1.2.16 (cross-site scripting in `dynamic_tag/1`) and MDEx 0.15.1
+  (CPU exhaustion on crafted Markdown, and a URL filter bypass).
+
 ## [0.2.0] - 2026-11-25
 
 The first release. Before it, Notebook was deployed from `main`.
