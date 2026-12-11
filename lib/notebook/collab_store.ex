@@ -9,6 +9,14 @@ defmodule Notebook.CollabStore do
   alias Notebook.CollabStore.Draft
   alias Notebook.Pages
 
+  @doc "A page's text as it stands: its draft's, else its body."
+  def content(%Pages.Page{id: id} = page) do
+    case Notebook.Repo.get(Draft, "page:#{id}/body") do
+      nil -> page.body || Kotoba.Content.empty()
+      draft -> draft.content
+    end
+  end
+
   @impl true
   def load(repo, id) do
     page_id = Notebook.Collaboration.page_id(id)

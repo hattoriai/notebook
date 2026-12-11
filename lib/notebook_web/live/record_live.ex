@@ -3,7 +3,9 @@ defmodule NotebookWeb.RecordLive do
   A database record's page, opened from its record (a table's row menu, a
   board's card, a calendar's day): the page it has, or, for the database's
   editors, a new one of the kind they choose (a text, a board, a table or
-  a database), titled as the record (`Notebook.Databases.open_record/4`).
+  a database), titled as the record (`Notebook.Databases.open_record/4`),
+  or a copy of one of the database's templates
+  (`Notebook.Databases.record_page_from_template/4`).
   """
   use NotebookWeb, :live_view
 
@@ -41,7 +43,8 @@ defmodule NotebookWeb.RecordLive do
            record: record,
            title: Databases.record_title(collection, record),
            can_edit?: Databases.editable?(scope, database),
-           kinds: @kinds
+           kinds: @kinds,
+           templates: Databases.templates(database)
          )}
     end
   end
@@ -50,8 +53,29 @@ defmodule NotebookWeb.RecordLive do
   def handle_event("open", %{"kind" => kind}, socket) when kind in ~w(text board table database),
     do: {:noreply, open(socket, socket.assigns.database, socket.assigns.record.id, kind)}
 
-  defp open(socket, database, record_id, kind) do
-    case Databases.open_record(socket.assigns.current_scope, database, record_id, kind) do
+  def handle_event("template", %{"id" => id}, socket) do
+    %{current_scope: scope, database: database, record: record} = socket.assigns
+
+    case Databases.template(database, id) do
+      nil ->
+        {:noreply, put_flash(socket, :error, "That template is gone.")}
+
+      template ->
+        result = Databases.record_page_from_template(scope, database, record.id, template)
+        {:noreply, opened(socket, database, result)}
+    end
+  end
+
+  defp open(socket, database, record_id, kind),
+    do:
+      opened(
+        socket,
+        database,
+        Databases.open_record(socket.assigns.current_scope, database, record_id, kind)
+      )
+
+  defp opened(socket, database, result) do
+    case result do
       {:ok, page} ->
         push_navigate(socket, to: ~p"/pages/#{page}")
 
@@ -96,6 +120,20 @@ defmodule NotebookWeb.RecordLive do
               <.icon name={icon} class="size-6" />
               <strong>{name}</strong>
               <span>{hint}</span>
+            </button>
+          </div>
+          <div :if={@can_edit? and @templates != []} class="record-templates" id="record-templates">
+            <p>Or a copy of one of its templates:</p>
+            <button
+              :for={template <- @templates}
+              type="button"
+              class="record-kind"
+              id={"record-template-#{template.id}"}
+              phx-click="template"
+              phx-value-id={template.id}
+            >
+              <.icon name="hero-document-duplicate" class="size-6" />
+              <strong>{template.title}</strong>
             </button>
           </div>
         </div>

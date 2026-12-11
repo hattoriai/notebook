@@ -438,6 +438,7 @@ defmodule NotebookWeb.NotebookLive do
       issho: nil,
       collection: collection,
       people: Databases.people(page),
+      templates: Databases.templates(page),
       attach_form: nil,
       attach_records: [],
       day: nil,
@@ -960,6 +961,36 @@ defmodule NotebookWeb.NotebookLive do
               <button type="button" class="database-add" phx-click="db_add_record">
                 <.icon name="hero-plus" class="size-4" /> Record
               </button>
+              <details class="database-menu" id="templates-menu">
+                <summary><.icon name="hero-document-duplicate" class="size-4" /> Templates</summary>
+                <div class="database-menu-panel database-templates">
+                  <div :for={template <- @templates} class="database-template">
+                    <button
+                      type="button"
+                      id={"from-template-#{template.id}"}
+                      phx-click="db_from_template"
+                      phx-value-id={template.id}
+                      title="A new record from it"
+                    >
+                      <.icon name="hero-plus" class="size-4" />{template.title}
+                    </button>
+                    <.link
+                      navigate={~p"/pages/#{template}"}
+                      id={"edit-template-#{template.id}"}
+                      class="database-template-edit"
+                      aria-label={"Edit the template " <> template.title}
+                    >
+                      <.icon name="hero-pencil-square" class="size-4" />
+                    </.link>
+                  </div>
+                  <p :if={@templates == []} class="field-hint">
+                    A template is a page its new records start from: their values, and a copy of it.
+                  </p>
+                  <button type="button" id="new-template" phx-click="db_new_template">
+                    <.icon name="hero-document-plus" class="size-4" /> New template
+                  </button>
+                </div>
+              </details>
               <button type="button" class="database-add" phx-click="db_new_field">
                 <.icon name="hero-plus" class="size-4" /> Field
               </button>
@@ -971,6 +1002,9 @@ defmodule NotebookWeb.NotebookLive do
                 aria-label="Edit fields"
               >
                 <.icon name="hero-adjustments-horizontal" class="size-4" /> Edit fields
+              </button>
+              <button type="button" class="database-add" id="import-file" phx-click="db_import">
+                <.icon name="hero-arrow-up-tray" class="size-4" /> Import
               </button>
               <button
                 :if={Databases.fields_of(@collection, ["file"]) != []}
@@ -1017,6 +1051,14 @@ defmodule NotebookWeb.NotebookLive do
             <button class="button button-primary" type="submit">Attach</button>
             <button class="copy-action" type="button" phx-click="db_cancel_attach">Cancel</button>
           </.form>
+          <.live_component
+            :if={@can_edit?}
+            module={NotebookWeb.DatabaseImportComponent}
+            id="database-import"
+            page={@page}
+            collection={@collection}
+            scope={@current_scope}
+          />
           <.live_component
             :if={@can_edit?}
             module={NotebookWeb.DatabaseFieldsComponent}
@@ -1067,7 +1109,7 @@ defmodule NotebookWeb.NotebookLive do
                 <div class="cardbox-card">
                   <strong>{record_title(@collection, record)}</strong>
                   <span
-                    :for={{name, text} <- card_values(@collection, @view, record, @people)}
+                    :for={{name, text} <- card_values(@collection, @view, record, @people, @titles)}
                     title={name}
                   >
                     {text}
@@ -1082,6 +1124,37 @@ defmodule NotebookWeb.NotebookLive do
                 </div>
               </:card>
             </Cardbox.Narabe.board>
+            <ul
+              :if={@view.type == "gallery"}
+              id={"gallery-#{@view.id}"}
+              class="database-gallery"
+              data-size={@view.options["size"] || "medium"}
+              data-fit={@view.options["fit"] || "cover"}
+              data-shape={@view.options["shape"] || "wide"}
+            >
+              <li :for={record <- @records} id={"gallery-card-#{record.id}"} class="gallery-card">
+                <.link navigate={~p"/pages/#{@page}/records/#{record.id}"}>
+                  <span :if={@view.options["cover"]} class="gallery-cover">
+                    <img
+                      :if={cover = Cardbox.Card.cover(@collection, @view, record)}
+                      src={cover.url}
+                      alt=""
+                      loading="lazy"
+                      referrerpolicy="no-referrer"
+                    />
+                  </span>
+                  <strong>{record_title(@collection, record)}</strong>
+                  <span
+                    :for={{name, text} <- card_values(@collection, @view, record, @people, @titles)}
+                    class="gallery-value"
+                    title={name}
+                  >
+                    {text}
+                  </span>
+                </.link>
+              </li>
+              <li :if={@records == []} class="field-hint">No records yet.</li>
+            </ul>
             <div :if={@view.type == "calendar"} class="database-calendar">
               <Cardbox.Koyomi.calendar id="db-calendar" view={@view} on_change="db_day" months={2} />
               <div class="database-day">
@@ -1399,13 +1472,14 @@ defmodule NotebookWeb.NotebookLive do
   defp current(_assigns), do: nil
 
   # The database's views, and the one shown (its id, else the first), with
-  # its records for a board.
+  # its records for a board or a gallery, and the titles of the records
+  # their relations link to.
   defp show_view(%{assigns: %{collection: collection}} = socket, id) do
     views = Databases.views(collection)
     view = Enum.find(views, &(to_string(&1.id) == to_string(id))) || List.first(views)
 
     records =
-      if view && view.type == "board",
+      if view && view.type in ~w(board gallery),
         do: Databases.records(socket.assigns.current_scope, collection, view),
         else: []
 
@@ -1413,6 +1487,7 @@ defmodule NotebookWeb.NotebookLive do
       views: views,
       view: view,
       records: records,
+      titles: Cardbox.Card.titles(Box, collection, records),
       record_pages: Databases.records_with_pages(socket.assigns.page)
     )
   end
@@ -1441,10 +1516,11 @@ defmodule NotebookWeb.NotebookLive do
 
   defp record_title(collection, record), do: Databases.record_title(collection, record)
 
-  # A board card's values: its view's card fields, as Cardbox's own card
-  # shows them.
-  defp card_values(collection, view, record, people) do
-    for {field, text} <- Cardbox.Narabe.card_values(collection, view, record, people),
+  # A card's values: its view's card fields, as Cardbox's own card shows
+  # them, with the titles of the records its relations link to.
+  defp card_values(collection, view, record, people, titles) do
+    for {field, text} <-
+          Cardbox.Card.values(collection, view, record, people: people, titles: titles),
         do: {field.name, text}
   end
 
@@ -2233,7 +2309,40 @@ defmodule NotebookWeb.NotebookLive do
     end
   end
 
+  # A file's records imported (NotebookWeb.DatabaseImportComponent).
+  def handle_event("db_import", _params, socket) do
+    NotebookWeb.DatabaseImportComponent.open()
+    {:noreply, socket}
+  end
+
+  # A record from a template, and its page opened: the action an agent's
+  # add_record_from_template runs.
+  def handle_event("db_from_template", %{"id" => id}, socket) do
+    args = %{page_id: socket.assigns.page.id, template_id: String.to_integer(id)}
+    action = Notebook.Actions.AddRecordFromTemplate
+
+    case NotebookWeb.Act.act(socket.assigns.current_scope, action, args) do
+      {:ok, %{result: {_collection, _record, page}}} ->
+        {:noreply, push_navigate(socket, to: ~p"/pages/#{page}")}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, Issho.Action.message(reason))}
+    end
+  end
+
+  # A new template, opened to write it.
+  def handle_event("db_new_template", _params, socket) do
+    case Databases.new_template(socket.assigns.current_scope, socket.assigns.page) do
+      {:ok, template} ->
+        {:noreply, push_navigate(socket, to: ~p"/pages/#{template}")}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "The template could not be made.")}
+    end
+  end
+
   # A database's fields (NotebookWeb.DatabaseFieldsComponent).
+
   def handle_event("db_new_field", _params, socket) do
     NotebookWeb.DatabaseFieldsComponent.open(:new)
     {:noreply, socket}

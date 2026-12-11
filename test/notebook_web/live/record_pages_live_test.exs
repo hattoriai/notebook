@@ -119,6 +119,72 @@ defmodule NotebookWeb.RecordPagesLiveTest do
     assert Box.get(collection, record.id).data["name"] == "In Praise of Shadows"
   end
 
+  test "a record's page links records of another database, and ticks several people",
+       %{
+         conn: conn,
+         scope: scope,
+         yuki: yuki,
+         forge: forge,
+         books: books,
+         collection: collection,
+         record: record
+       } do
+    {:ok, _} = Spaces.add_member(scope, forge, yuki, "commenter")
+
+    {:ok, authors} =
+      Pages.create(scope, %{"title" => "Authors", "kind" => "database", "space_id" => forge.id})
+
+    {:ok, tanizaki} =
+      Box.insert(Databases.collection(authors), %{"Name" => "Jun'ichirō Tanizaki"}, actor: scope)
+
+    {:ok, collection} =
+      Databases.add_field(scope, collection, %{
+        "name" => "Writers",
+        "type" => "relation",
+        "related_page_id" => authors.id
+      })
+
+    {:ok, _} =
+      Databases.add_field(scope, collection, %{
+        "name" => "Readers",
+        "type" => "person",
+        "multiple" => "true"
+      })
+
+    {:ok, page} = Databases.open_record(scope, books, record.id, "text")
+    {:ok, view, _html} = live(conn, ~p"/pages/#{page}")
+
+    # The picker searches the database it links to; the form saves what is ticked.
+    view |> element("#record-relation-writers-search") |> render_keyup(%{"value" => "Tani"})
+    assert has_element?(view, "#record-relation-writers button", "Jun'ichirō Tanizaki")
+    view |> element("#record-relation-writers button") |> render_click()
+    assert has_element?(view, "#record-relation-writers input[checked][value='#{tanizaki.id}']")
+
+    view
+    |> form("#record-fields-form")
+    |> render_change(%{
+      "_target" => ["record", "writers"],
+      "record" => %{"writers" => ["", "#{tanizaki.id}"]}
+    })
+
+    assert Box.get(collection, record.id).data["writers"] == [tanizaki.id]
+    assert render(element(view, "#record-field-writers")) =~ "Tanizaki"
+
+    view
+    |> form("#record-fields-form")
+    |> render_change(%{
+      "_target" => ["record", "readers"],
+      "record" => %{"readers" => ["", "user:#{yuki.id}"]}
+    })
+
+    assert Box.get(collection, record.id).data["readers"] == ["user:#{yuki.id}"]
+
+    # A reader sees the titles and the names.
+    {:ok, reader, _html} = live(log_in_user(build_conn(), yuki), ~p"/pages/#{page}")
+    assert render(element(reader, "#record-field-writers")) =~ "Tanizaki"
+    assert render(element(reader, "#record-field-readers")) =~ "Yuki Hattori"
+  end
+
   test "a record's page has its database's people, and goes to the Archive with its record",
        %{scope: scope, yuki: yuki, books: books, record: record} do
     {:ok, page} = Databases.open_record(scope, books, record.id, "text")
@@ -161,5 +227,53 @@ defmodule NotebookWeb.RecordPagesLiveTest do
              view,
              "#open-record-#{record.id}[href='/pages/#{books.slug}/records/#{record.id}']"
            )
+  end
+
+  test "a template: made from the database, its values set on it, and records started from it",
+       %{conn: conn, scope: scope, books: books, collection: collection, record: record} do
+    {:ok, view, _html} = live(conn, ~p"/pages/#{books}")
+    assert has_element?(view, "#templates-menu", "A template is a page")
+
+    {:error, {:live_redirect, %{to: path}}} = view |> element("#new-template") |> render_click()
+    [template] = Databases.templates(books)
+    assert path == ~p"/pages/#{template}"
+
+    # On it, the values its records start with.
+    {:ok, template_view, _html} = live(conn, path)
+    assert has_element?(template_view, ".record-of-head", "A template of")
+    refute has_element?(template_view, ".sidebar a", "New template")
+    owner = Cardbox.Collection.field(collection, "Owner").key
+
+    template_view
+    |> form("#record-fields-form")
+    |> render_change(%{
+      "_target" => ["record", owner],
+      "record" => %{owner => "user:#{scope.user.id}"}
+    })
+
+    assert Databases.template(books, template.id).template_values == %{
+             owner => "user:#{scope.user.id}"
+           }
+
+    {:ok, _} = Pages.update(scope, template, %{"title" => "A review"})
+
+    # A new record from it opens its page.
+    {:ok, view, _html} = live(conn, ~p"/pages/#{books}")
+
+    {:error, {:live_redirect, %{to: path}}} =
+      view |> element("#from-template-#{template.id}") |> render_click()
+
+    {:ok, page_view, _html} = live(conn, path)
+    assert has_element?(page_view, "#record-database", "Books")
+    assert has_element?(page_view, "#record-fields-form option[selected]", "Hattori Hanzo")
+
+    # A record with no page may start from it.
+    {:ok, view, _html} = live(conn, ~p"/pages/#{books}/records/#{record.id}")
+
+    {:error, {:live_redirect, %{to: path}}} =
+      view |> element("#record-template-#{template.id}", "A review") |> render_click()
+
+    assert path == ~p"/pages/#{Databases.record_page(books, record.id)}"
+    assert Box.get(collection, record.id).data[owner] == "user:#{scope.user.id}"
   end
 end

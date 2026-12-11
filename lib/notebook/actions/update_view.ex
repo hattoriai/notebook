@@ -6,8 +6,10 @@ defmodule Notebook.Actions.UpdateView do
     Changes a view of a database page, as the person you work for (they
     edit the page), for everyone who opens it: its name, its options (a
     board's group_by field and the card_fields its cards show, a calendar's
-    date_field, a table's hidden fields, a chart's kind, x, y and color;
-    fields by key or name) and its query: the records it shows and their
+    date_field, a table's hidden fields, a chart's kind, x, y and color, a
+    gallery's cover (a file or a link field), card_fields, size (small,
+    medium, large), fit (cover, contain) and shape (wide, square, tall: a
+    book's cover); fields by key or name) and its query: the records it shows and their
     order, as {"filter": {"and": [{"field": "Category", "op": "eq",
     "value": "Fiction"}]}, "sort": [{"field": "Title", "dir": "asc"}]}
     (read_database gives each field's operators). A query given replaces

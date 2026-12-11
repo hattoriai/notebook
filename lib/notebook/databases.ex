@@ -1,12 +1,13 @@
 defmodule Notebook.Databases do
   @moduledoc """
   Database pages: records of one kind with fields people define, seen as
-  a table (Masu), a board (Narabe), a calendar (Koyomi) or a chart (Fude).
+  a table (Masu), a board (Narabe), a calendar (Koyomi), a chart (Fude)
+  or a gallery of cards.
   A database page owns a Cardbox collection (`Notebook.Cardbox`); who may
   read and change it is who may read and edit the page.
 
   A new database starts with a Name, a Status, an Owner, a Due date and
-  Tags, and a view of each type.
+  Tags, and a table, a board, a calendar and a chart; a gallery is added.
   """
   alias Notebook.Accounts.{Scope, User}
   alias Notebook.Cardbox, as: Box
@@ -27,8 +28,12 @@ defmodule Notebook.Databases do
     {"table", "Table", "hero-table-cells"},
     {"board", "Board", "hero-view-columns"},
     {"calendar", "Calendar", "hero-calendar-days"},
-    {"chart", "Chart", "hero-chart-bar"}
+    {"chart", "Chart", "hero-chart-bar"},
+    {"gallery", "Gallery", "hero-photo"}
   ]
+
+  # The views a new database starts with.
+  @first_views ~w(table board calendar chart)
 
   @field_types [
     {"text", "Text"},
@@ -39,6 +44,7 @@ defmodule Notebook.Databases do
     {"multi_select", "Multi-select"},
     {"status", "Status"},
     {"person", "Person"},
+    {"relation", "Relation"},
     {"url", "Link"},
     {"email", "Email"},
     {"file", "Files"},
@@ -69,7 +75,7 @@ defmodule Notebook.Databases do
 
   @doc """
   Makes a database page's collection, with the default fields (or
-  `fields`) and a view of each type: the scope edits the page.
+  `fields`) and its first views: the scope edits the page.
   """
   def create(%Scope{} = scope, %Page{kind: "database"} = page, fields \\ @default_fields) do
     with {:ok, collection} <-
@@ -77,6 +83,7 @@ defmodule Notebook.Databases do
              actor: scope
            ) do
       for {type, name, _icon} <- @view_types,
+          type in @first_views,
           options = default_options(type, collection),
           options != :none do
         {:ok, _} =
@@ -107,6 +114,15 @@ defmodule Notebook.Databases do
     end
   end
 
+  # A gallery's cards: their cover, the first file (else link) field, and
+  # a few fields under their title.
+  defp default_options("gallery", collection) do
+    cover = field_of(collection, ~w(file)) || field_of(collection, ~w(url))
+
+    %{size: "medium", fit: "cover", shape: "wide", card_fields: card_fields(collection, cover)}
+    |> then(&if(cover, do: Map.put(&1, :cover, cover.key), else: &1))
+  end
+
   defp default_options("chart", collection) do
     case field_of(collection, ~w(status select person checkbox)) do
       nil -> :none
@@ -115,10 +131,10 @@ defmodule Notebook.Databases do
   end
 
   # Under a card's title: up to three of its people, days and choices,
-  # not the one the board groups by.
-  defp card_fields(collection, group_by) do
+  # not the one the board groups by (or the gallery's cover).
+  defp card_fields(collection, except) do
     collection.fields
-    |> Enum.filter(&(&1.type in ~w(person date select multi_select) and &1.key != group_by.key))
+    |> Enum.filter(&(&1.type in ~w(person date select multi_select) and &1.key != key_of(except)))
     |> Enum.take(3)
     |> Enum.map(& &1.key)
   end
@@ -141,6 +157,110 @@ defmodule Notebook.Databases do
     |> Spaces.members()
     |> Enum.map(&%{id: "user:#{&1.user.id}", name: &1.user.name})
   end
+
+  @doc """
+  The databases a relation may link to: those the scope reads, as
+  `{page_id, title, collection_id}`.
+  """
+  def relation_targets(scope) do
+    pages = for %Page{kind: "database"} = page <- Pages.list(scope), do: page
+    owners = Enum.map(pages, &to_string(&1.id))
+
+    collections =
+      from(c in Cardbox.Collection,
+        where: c.owner_type == "page" and c.owner_id in ^owners,
+        select: {c.owner_id, c.id}
+      )
+      |> Notebook.Repo.all()
+      |> Map.new()
+
+    for page <- pages, id = collections[to_string(page.id)], do: {page.id, page.title, id}
+  end
+
+  # The types a column of a file becomes as a new field: those that need
+  # nothing more than their values.
+  @import_types ~w(text number checkbox date select multi_select status person url email)
+
+  @doc "The types of field a column of an imported file may become."
+  def import_types, do: for(t <- @field_types, elem(t, 0) in @import_types, do: t)
+
+  @doc """
+  What a file to import holds, before it is imported: its table (its
+  headers and rows), and what each column becomes (`Cardbox.Import`):
+  the field of its name, or a new field of the type its values have.
+  """
+  def import_preview(page, collection, csv, opts \\ []) do
+    opts = Keyword.put(opts, :people, import_people(page))
+
+    with {:ok, table} <- Cardbox.Import.read(csv, opts),
+         do: {:ok, %{table: table, columns: Cardbox.Import.columns(collection, table, opts)}}
+  end
+
+  @doc """
+  Imports a CSV file's records into a database page's collection, as the
+  scope (it edits the page): its columns as `import_preview/4` says, but
+  for those `columns` names (`column`), each to `skip`, a `field` of the
+  database (by name or key) or a new field's `type`. Gives the records,
+  the values left empty (`skipped`, `{row, column, why}`) and the names of
+  the fields added.
+  """
+  def import_csv(scope, page, collection, csv, columns, opts \\ []) do
+    with {:ok, %{table: table, columns: guessed}} <- import_preview(page, collection, csv, opts),
+         {:ok, columns} <- override(collection, guessed, columns),
+         {:ok, result} <-
+           Box.import_table(collection, table, columns,
+             actor: scope,
+             people: import_people(page),
+             date_order: opts[:date_order] || :mdy
+           ) do
+      added =
+        for f <- result.collection.fields,
+            !Cardbox.Collection.field(collection, f.key),
+            do: f.name
+
+      {:ok, %{records: result.records, skipped: result.skipped, fields: added}}
+    end
+  end
+
+  # The space's members, as an import finds them: by name or email.
+  defp import_people(%Page{space_id: space_id}) do
+    for member <- Spaces.members(%Notebook.Spaces.Space{id: space_id}),
+        do: %{id: "user:#{member.user.id}", name: member.user.name, email: member.user.email}
+  end
+
+  # The columns as the person says, over what their names and values say.
+  defp override(collection, columns, given) do
+    given = Map.new(given, &{String.downcase(to_string(stringify(&1)["column"])), stringify(&1)})
+
+    Enum.reduce_while(columns, {:ok, []}, fn column, {:ok, acc} ->
+      case column_as(collection, column, given[String.downcase(column["name"])]) do
+        {:ok, column} -> {:cont, {:ok, acc ++ [column]}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp column_as(_collection, column, nil), do: {:ok, column}
+  defp column_as(_collection, column, %{"skip" => true}), do: {:ok, %{column | "skip" => true}}
+
+  defp column_as(collection, column, %{"field" => ref}) when ref not in [nil, ""] do
+    case Cardbox.Collection.field(collection, ref) do
+      nil -> {:error, "The column #{column["name"]} names no field: #{ref}."}
+      field -> {:ok, %{column | "field" => field.key, "skip" => false}}
+    end
+  end
+
+  defp column_as(_collection, column, %{"type" => type}) when type in @import_types do
+    options = if type == column["type"], do: column["options"] || %{}, else: %{}
+
+    {:ok,
+     Map.merge(column, %{"field" => nil, "type" => type, "options" => options, "skip" => false})}
+  end
+
+  defp column_as(_collection, column, %{"type" => type}) when is_binary(type),
+    do: {:error, "The column #{column["name"]} cannot become a new #{type} field."}
+
+  defp column_as(_collection, column, _given), do: {:ok, column}
 
   @doc "Who \"me\" is in a query: the scope's person."
   def me(%Scope{user: %User{id: id}}), do: "user:#{id}"
@@ -172,7 +292,9 @@ defmodule Notebook.Databases do
   Changes a view: the page's editors may. Its `name`, its `options` (those
   of its type, merged with those it has: a board's `group_by` and
   `card_fields`, a calendar's `date_field`, a table's `hidden` columns, a
-  chart's `kind`, `x`, `y` and `color`), and its `query` (its filter and
+  chart's `kind`, `x`, `y` and `color`, a gallery's `cover` (a file or a
+  link field), `card_fields`, `size` (small, medium, large), `fit`
+  (cover, contain) and `shape` (wide, square, tall)), and its `query` (its filter and
   sorts, `Cardbox.Query`'s format), which every person who opens it sees.
   """
   def update_view(scope, collection, view_id, params) do
@@ -214,14 +336,38 @@ defmodule Notebook.Databases do
   Adds a field: the page's editors may. A number takes its `format`, and
   a `currency` (`"EUR"`) as money; a repeat its `date` and `done` fields
   (by key), else the database's first date and its first status or
-  checkbox.
+  checkbox; a person `multiple` for several people; a relation the
+  database page it links to (`related_page_id`, one the scope reads),
+  and `two_way` for a field of the links back there too (the scope edits
+  that page as well).
   """
   def add_field(scope, collection, %{"name" => name, "type" => type} = params) do
-    Box.add_field(
-      collection,
-      %{name: name, type: type, options: options(collection, type, params)},
-      actor: scope
-    )
+    with {:ok, options} <- new_field_options(scope, collection, type, params) do
+      Box.add_field(collection, %{name: name, type: type, options: options}, actor: scope)
+    end
+  end
+
+  defp new_field_options(scope, _collection, "relation", params) do
+    case related(scope, params["related_page_id"]) do
+      nil ->
+        {:error, "A relation links to a database: pick one you can open."}
+
+      related ->
+        {:ok, %{collection_id: related.id, two_way: params["two_way"] in [true, "true"]}}
+    end
+  end
+
+  defp new_field_options(_scope, collection, type, params),
+    do: {:ok, options(collection, type, params)}
+
+  # The collection of a database page the scope reads.
+  defp related(_scope, id) when id in [nil, ""], do: nil
+
+  defp related(scope, id) do
+    case Pages.get(scope, to_integer(id)) do
+      %Page{kind: "database"} = page -> collection(page)
+      _other -> nil
+    end
   end
 
   defp options(_collection, type, params) when type in ~w(select multi_select),
@@ -242,6 +388,10 @@ defmodule Notebook.Databases do
     end
   end
 
+  defp options(_collection, "person", params) do
+    if params["multiple"] in [true, "true"], do: %{multiple: true}, else: %{}
+  end
+
   defp options(collection, "repeat", params) do
     %{
       date: present(params["date"]) || key_of(field_of(collection, ~w(date))),
@@ -254,9 +404,12 @@ defmodule Notebook.Databases do
   @doc """
   Changes a field: the page's editors may. Its `name`, its `type` (its
   values converted, `Cardbox.update_field/4`), a number's `format` and
-  `currency`, and the `choices` of a select, a multi-select or a status
-  (each a name, and maybe its id, color and group: a choice given by its
-  id is renamed, one left out is removed from the records that had it).
+  `currency`, a person's `multiple`, and the `choices` of a select, a
+  multi-select or a status (each a name, and maybe its id, color and
+  group: a choice given by its id is renamed, one left out is removed
+  from the records that had it). A field that becomes a relation takes
+  its `related_page_id` and `two_way`, as a new one; a relation keeps
+  the database it links to.
   """
   def update_field(scope, collection, field_ref, params) do
     case Cardbox.Collection.field(collection, field_ref) do
@@ -266,32 +419,29 @@ defmodule Notebook.Databases do
       field ->
         type = present(params["type"]) || field.type
         attrs = %{name: present(params["name"]) || field.name, type: type}
-        attrs = put_options(attrs, collection, field, type, params)
-        Box.update_field(collection, field.key, attrs, actor: scope)
+
+        with {:ok, attrs} <- put_relation(scope, attrs, collection, field, type, params) do
+          attrs = put_options(attrs, collection, field, type, params)
+          Box.update_field(collection, field.key, attrs, actor: scope)
+        end
     end
   end
+
+  defp put_relation(scope, attrs, collection, %{type: old}, "relation", params)
+       when old != "relation" do
+    with {:ok, options} <- new_field_options(scope, collection, "relation", params),
+         do: {:ok, Map.put(attrs, :options, options)}
+  end
+
+  defp put_relation(_scope, attrs, _collection, _field, _type, _params), do: {:ok, attrs}
 
   # The options a change gives: a field that keeps its type keeps those it
   # is not given; a new type's are made as a new field's.
   defp put_options(attrs, collection, %{type: type} = field, type, params) do
-    given =
-      case type do
-        t when t in ~w(select multi_select status) ->
-          case choices(params["choices"]) do
-            nil -> %{}
-            choices -> %{"choices" => choices}
-          end
-
-        "number" ->
-          if present(params["format"]),
-            do: stringify(options(collection, "number", params)),
-            else: %{}
-
-        _ ->
-          %{}
-      end
-
-    if given == %{}, do: attrs, else: Map.put(attrs, :options, Map.merge(field.options, given))
+    case given_options(collection, type, params) do
+      given when given == %{} -> attrs
+      given -> Map.put(attrs, :options, Map.merge(field.options, given))
+    end
   end
 
   # A field that becomes a select, a multi-select or a status with no
@@ -307,6 +457,25 @@ defmodule Notebook.Databases do
       options -> Map.put(attrs, :options, options)
     end
   end
+
+  # The options a field that keeps its type is given.
+  defp given_options(_collection, type, params) when type in ~w(select multi_select status) do
+    case choices(params["choices"]) do
+      nil -> %{}
+      choices -> %{"choices" => choices}
+    end
+  end
+
+  defp given_options(collection, "number", params) do
+    if present(params["format"]),
+      do: stringify(options(collection, "number", params)),
+      else: %{}
+  end
+
+  defp given_options(_collection, "person", %{"multiple" => multiple}),
+    do: %{"multiple" => multiple in [true, "true"]}
+
+  defp given_options(_collection, _type, _params), do: %{}
 
   defp stringify(map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
 
@@ -520,6 +689,7 @@ defmodule Notebook.Databases do
   collection, record}`, or nil.
   """
   def record_of(%Page{record_of_id: nil}), do: nil
+  def record_of(%Page{record_id: nil}), do: nil
 
   def record_of(%Page{record_of_id: id, record_id: record_id}) do
     with %Page{} = database <- Pages.fetch(id),
@@ -530,6 +700,164 @@ defmodule Notebook.Databases do
       _ -> nil
     end
   end
+
+  ## Templates
+
+  @doc """
+  A database's templates: pages of it with no record, which its new
+  records may start from (their values, and a copy of the page).
+  """
+  def templates(%Page{id: id}) do
+    from(p in Page,
+      where: p.record_of_id == ^id and is_nil(p.record_id) and is_nil(p.archived_at),
+      order_by: [p.title, p.id]
+    )
+    |> Notebook.Repo.all()
+  end
+
+  @doc "Whether the page is a database's template."
+  def template?(%Page{record_of_id: id, record_id: nil}) when is_integer(id), do: true
+  def template?(_page), do: false
+
+  @doc "A template of the database, by id, or nil."
+  def template(%Page{id: id}, template_id) do
+    case Notebook.Repo.get_by(Page, id: to_integer(template_id), record_of_id: id) do
+      %Page{record_id: nil, archived_at: nil} = template -> template
+      _ -> nil
+    end
+  end
+
+  @doc "The database of a template, and its collection: `{database, collection}`, or nil."
+  def template_of(%Page{record_of_id: id, record_id: nil}) when is_integer(id) do
+    with %Page{} = database <- Pages.fetch(id),
+         %Cardbox.Collection{} = collection <- collection(database) do
+      {database, collection}
+    else
+      _ -> nil
+    end
+  end
+
+  def template_of(_page), do: nil
+
+  @template_kinds ~w(text board)
+
+  @doc """
+  A new template of the database: a text (or a board) its editors write
+  as its records' pages should start.
+  """
+  def new_template(scope, %Page{kind: "database"} = database, kind \\ "text")
+      when kind in @template_kinds do
+    attrs = %{
+      "title" => "New template",
+      "kind" => kind,
+      "space_id" => database.space_id,
+      "folder_id" => database.folder_id
+    }
+
+    Pages.create(scope, attrs, record_of: {database, nil})
+  end
+
+  @doc """
+  A template's value of a field, for its new records: cast as the field
+  takes it, or nil to leave it empty. The database's editors set them.
+  """
+  def set_template_value(scope, %Page{} = template, key, value) do
+    with {database, collection} <- template_of(template),
+         :ok <- Pages.authorize(scope, :edit, database),
+         %Cardbox.Field{} = field <- Cardbox.Collection.field(collection, key),
+         {:ok, value} <- template_cast(field, value) do
+      values =
+        if value in [nil, []],
+          do: Map.delete(template.template_values || %{}, field.key),
+          else: Map.put(template.template_values || %{}, field.key, value)
+
+      template |> Ecto.Changeset.change(template_values: values) |> Notebook.Repo.update()
+    else
+      nil -> {:error, "No such template or field."}
+      error -> error
+    end
+  end
+
+  defp template_cast(field, value) do
+    case Cardbox.Type.cast(field, value) do
+      {:error, message} when is_binary(message) -> {:error, "#{field.name} #{message}."}
+      result -> result
+    end
+  end
+
+  @doc """
+  A new record of the database from one of its templates: the
+  template's values (of the fields it still has), and a page that is a
+  copy of the template's (its text as it stands, or its board), titled
+  as the record. `{:ok, record, page}`.
+  """
+  def new_record_from_template(scope, %Page{kind: "database"} = database, %Page{} = template) do
+    with %Cardbox.Collection{} = collection <- collection(database),
+         true <- template.record_of_id == database.id and template.record_id == nil,
+         :ok <- Pages.authorize(scope, :edit, database),
+         values = Map.take(template.template_values || %{}, Enum.map(collection.fields, & &1.key)),
+         {:ok, [record]} <- Box.insert_all(collection, [values], actor: scope),
+         {:ok, page} <- new_record_page(scope, database, collection, record, template.kind) do
+      {:ok, record, copy_template(template, page)}
+    else
+      false -> {:error, "That template is of another database."}
+      nil -> {:error, "That page is not a database."}
+      error -> error
+    end
+  end
+
+  @doc """
+  A record's page from a template, for a record that has none: a copy of
+  the template's page, and the template's values in the fields the record
+  leaves empty. `{:ok, page}`.
+  """
+  def record_page_from_template(scope, %Page{kind: "database"} = database, record_id, template) do
+    collection = collection(database)
+    record = record_in(collection, record_id)
+
+    cond do
+      record == nil ->
+        {:error, "That record is gone."}
+
+      not template?(template) or template.record_of_id != database.id ->
+        {:error, "That template is of another database."}
+
+      page = record_page(database, record.id) ->
+        {:ok, restored(page)}
+
+      true ->
+        with :ok <- Pages.authorize(scope, :edit, database),
+             {:ok, record} <- fill(scope, collection, record, template),
+             {:ok, page} <- new_record_page(scope, database, collection, record, template.kind) do
+          {:ok, copy_template(template, page)}
+        end
+    end
+  end
+
+  # The template's values of the fields a record leaves empty.
+  defp fill(scope, collection, record, template) do
+    values =
+      for field <- collection.fields,
+          Map.has_key?(template.template_values || %{}, field.key),
+          record.data[field.key] in [nil, "", []],
+          into: %{},
+          do: {field.key, template.template_values[field.key]}
+
+    if values == %{},
+      do: {:ok, record},
+      else: Box.update(collection, record.id, values, actor: scope)
+  end
+
+  defp copy_template(%Page{kind: "text"} = template, page) do
+    page
+    |> Ecto.Changeset.change(body: Notebook.CollabStore.content(template))
+    |> Notebook.Repo.update!()
+  end
+
+  defp copy_template(%Page{kind: "board", board: board}, page) when is_map(board),
+    do: page |> Ecto.Changeset.change(board: board) |> Notebook.Repo.update!()
+
+  defp copy_template(_template, page), do: page
 
   @doc false
   # A record's page renamed (Pages.update/3): its record takes the title.

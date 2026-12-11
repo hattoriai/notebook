@@ -16,12 +16,16 @@ defmodule Notebook.Cardbox do
   def actor_id(%User{id: id}), do: "user:#{id}"
   def actor_id(_actor), do: nil
 
+  # A relation links to a database the person reads: its titles show.
   @impl Cardbox
+  def allow?(%Scope{} = scope, :link_to, %Cardbox.Collection{owner_type: "page", owner_id: id}),
+    do: allowed?(scope, :read, id)
+
   def allow?(%Scope{} = scope, _action, %Cardbox.Collection{owner_type: "page", owner_id: id}),
-    do: editable?(scope, id)
+    do: allowed?(scope, :edit, id)
 
   def allow?(%Scope{} = scope, :create_collection, %{"owner_type" => "page", "owner_id" => id}),
-    do: editable?(scope, id)
+    do: allowed?(scope, :edit, id)
 
   def allow?(_actor, _action, _subject), do: false
 
@@ -35,10 +39,10 @@ defmodule Notebook.Cardbox do
     {:ok, Repeat.next(collection, before, record, changed)}
   end
 
-  defp editable?(scope, id) do
+  defp allowed?(scope, permission, id) do
     case Pages.fetch(to_id(id)) do
       nil -> false
-      page -> Pages.allowed?(scope, :edit, page)
+      page -> Pages.allowed?(scope, permission, page)
     end
   end
 

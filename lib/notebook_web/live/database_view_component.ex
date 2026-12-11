@@ -350,6 +350,16 @@ defmodule NotebookWeb.DatabaseViewComponent do
     |> Map.reject(fn {key, value} -> key != "color" and value in [nil, ""] end)
   end
 
+  defp options(%{type: "gallery"}, _collection, params) do
+    %{
+      "cover" => blank(params["cover"]),
+      "card_fields" => checked(params["card_fields"]),
+      "size" => params["size"] || "medium",
+      "fit" => params["fit"] || "cover",
+      "shape" => params["shape"] || "wide"
+    }
+  end
+
   defp options(_view, _collection, _params), do: %{}
 
   # A form's checkboxes: the keys checked, in the fields' order.
@@ -667,6 +677,75 @@ defmodule NotebookWeb.DatabaseViewComponent do
     </label>
     <p class="field-hint">
       A board has a column for each option of a status, a select, a person or a checkbox field: moving a card between columns changes that field.
+    </p>
+    <fieldset class="database-setting database-checks">
+      <legend>On its cards</legend>
+      <label :for={f <- @collection.fields}>
+        <input type="hidden" name={"view[card_fields][#{f.key}]"} value="false" />
+        <input
+          type="checkbox"
+          name={"view[card_fields][#{f.key}]"}
+          value="true"
+          checked={f.key in @cards}
+        />
+        {f.name}
+      </label>
+    </fieldset>
+    """
+  end
+
+  defp type_settings(%{view: %{type: "gallery"}} = assigns) do
+    assigns =
+      assign(assigns,
+        covers: fields_of(assigns.collection, ~w(file url)),
+        cards: assigns.view.options["card_fields"] || []
+      )
+
+    ~H"""
+    <label class="database-setting">
+      <span>Its cover</span>
+      <select name="view[cover]">
+        <option value="">No cover</option>
+        <option :for={f <- @covers} value={f.key} selected={@view.options["cover"] == f.key}>
+          {f.name}
+        </option>
+      </select>
+    </label>
+    <label class="database-setting">
+      <span>Its cards</span>
+      <select name="view[size]">
+        <option
+          :for={{size, label} <- [{"small", "Small"}, {"medium", "Medium"}, {"large", "Large"}]}
+          value={size}
+          selected={(@view.options["size"] || "medium") == size}
+        >
+          {label}
+        </option>
+      </select>
+    </label>
+    <label class="database-setting">
+      <span>Its images</span>
+      <select name="view[fit]">
+        <option value="cover" selected={@view.options["fit"] != "contain"}>Fill the card</option>
+        <option value="contain" selected={@view.options["fit"] == "contain"}>Show whole</option>
+      </select>
+    </label>
+    <label class="database-setting">
+      <span>Cover shape</span>
+      <select name="view[shape]">
+        <option
+          :for={
+            {shape, label} <- [{"wide", "Wide"}, {"square", "Square"}, {"tall", "Tall, as a book"}]
+          }
+          value={shape}
+          selected={(@view.options["shape"] || "wide") == shape}
+        >
+          {label}
+        </option>
+      </select>
+    </label>
+    <p :if={@covers == []} class="field-hint">
+      A card's cover is the first image of a Files field, or the image a Link field links to: add one.
     </p>
     <fieldset class="database-setting database-checks">
       <legend>On its cards</legend>

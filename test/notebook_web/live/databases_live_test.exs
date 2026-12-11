@@ -81,6 +81,119 @@ defmodule NotebookWeb.DatabasesLiveTest do
     assert view |> element(".database-view-tab.is-current") |> render() =~ "Board"
   end
 
+  test "a gallery shows each record as a card, its cover an image, and opens it", %{
+    conn: conn,
+    hanzo: hanzo,
+    scope: scope,
+    page: page,
+    collection: collection
+  } do
+    {:ok, collection} =
+      Databases.add_field(scope, collection, %{"name" => "Picture", "type" => "url"})
+
+    {:ok, [record]} = Box.list(collection)
+
+    {:ok, _} =
+      Box.update(collection, record.id, %{"Picture" => "https://example.com/blade.png"},
+        actor: scope
+      )
+
+    {:ok, view, _html} = live(log_in_user(conn, hanzo), ~p"/pages/#{page}")
+    refute has_element?(view, ".database-view-tab", "Gallery")
+
+    view |> element(".database-menu-panel button", "Gallery") |> render_click()
+    assert view |> element(".database-view-tab.is-current") |> render() =~ "Gallery"
+
+    gallery = Enum.find(Databases.views(collection), &(&1.type == "gallery"))
+    assert gallery.options["cover"] == "picture"
+
+    card = "#gallery-card-#{record.id}"
+    assert has_element?(view, "#{card} img[src='https://example.com/blade.png']")
+    assert has_element?(view, "#{card} a[href='/pages/#{page.slug}/records/#{record.id}']")
+    assert has_element?(view, card, "The rain blade")
+
+    # Its settings: no cover, small cards, the status on them.
+    view |> element("#view-settings") |> render_click()
+
+    view
+    |> form("#view-settings-form",
+      view: %{
+        cover: "",
+        size: "small",
+        fit: "contain",
+        shape: "tall",
+        card_fields: %{
+          "status" => "true",
+          "owner" => "false",
+          "due" => "false",
+          "tags" => "false"
+        }
+      }
+    )
+    |> render_submit()
+
+    assert %{
+             "size" => "small",
+             "fit" => "contain",
+             "shape" => "tall",
+             "card_fields" => ["status"]
+           } =
+             options = Enum.find(Databases.views(collection), &(&1.id == gallery.id)).options
+
+    refute Map.has_key?(options, "cover")
+    refute has_element?(view, "#{card} img")
+    assert has_element?(view, "#{card} .gallery-value", "In progress")
+    assert has_element?(view, ".database-gallery[data-size='small'][data-shape='tall']")
+  end
+
+  test "its editors import a CSV file: what its columns become, then what did not fit", %{
+    conn: conn,
+    hanzo: hanzo,
+    yuki: yuki,
+    page: page,
+    collection: collection
+  } do
+    {:ok, view, _html} = live(log_in_user(conn, hanzo), ~p"/pages/#{page}")
+    {:ok, other, _html} = live(log_in_user(build_conn(), yuki), ~p"/pages/#{page}")
+    refute has_element?(other, "#import-file")
+
+    view |> element("#import-file") |> render_click()
+
+    csv = "Name,Status,Weight,Smith\nA kogatana,Done,120,Masamune\nA yari,Asked,heavy,Muramasa\n"
+
+    file =
+      file_input(view, "#import-upload-form", :csv, [
+        %{name: "blades.csv", content: csv, type: "text/csv"}
+      ])
+
+    render_upload(file, "blades.csv")
+
+    # Name and Status are fields of the database; Weight and Smith new ones.
+    assert has_element?(view, "#import-column-0 option[selected]", "Name")
+    assert has_element?(view, "#import-column-2 option[selected]", "A new field")
+    assert has_element?(view, "#import-column-3 option[selected]", "A new field")
+
+    # The person says: Weight a number, Smith left out.
+    view
+    |> form("#import-form",
+      import: %{columns: %{"2" => %{as: "new", type: "number"}, "3" => %{as: "skip"}}}
+    )
+    |> render_change()
+
+    view |> form("#import-form") |> render_submit()
+
+    assert render(element(view, "#import-result")) =~
+             "Imported 2 records, with the new fields Weight"
+
+    assert render(element(view, "#import-result")) =~ "Row 2, Weight"
+
+    collection = Box.get_collection!(collection.id)
+    assert Cardbox.Collection.field(collection, "Weight").type == "number"
+    refute Cardbox.Collection.field(collection, "Smith")
+    {:ok, records} = Box.list(collection)
+    assert Enum.any?(records, &(&1.data["name"] == "A kogatana" and &1.data["weight"] == 120))
+  end
+
   test "a commenter reads the database and changes nothing", %{yuki: yuki, conn: conn, page: page} do
     {:ok, view, html} = live(log_in_user(conn, yuki), ~p"/pages/#{page}")
     assert html =~ "The rain blade"

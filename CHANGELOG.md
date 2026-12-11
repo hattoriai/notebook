@@ -15,8 +15,8 @@ How to deploy a version is in the
 
 ### Upgrading
 
-Two migrations run with the deploy: a page's description, and a
-database record's page. Nothing else to do for them.
+Three migrations run with the deploy: a page's description, a database
+record's page, and a database's templates. Nothing else to do for them.
 
 The secrets a notebook has still open, with the same
 `NOTEBOOK_VAULT_KEY` (or `SECRET_KEY_BASE`). A secret is written in the
@@ -48,13 +48,38 @@ to go back to it, give those secrets again.
   board's card or a calendar's day. The page shows the record's fields to
   change in place, keeps the record's title, has the database's people,
   and goes to the Archive with its record.
+- Relations between databases: a relation field links a record to
+  records of another database its editors can open (or of the same
+  one), picked by a search in the table's cell or on the record's page.
+  A two-way relation shows its links on the other database too, and
+  needs its editors there.
+- A person field may take several people (**Several people**), ticked
+  in the table's cell or on the record's page; turned on or off, its
+  values become a list or keep its first person.
+- A database's table edits a multi-select, the people of a person field
+  and a relation's links in their cells, as it edits a text.
+- A gallery view: a card for each record, its cover the first image of a
+  file field (or a link field's image), with the fields you choose. Its
+  cards are small, medium or large, their covers cropped or whole, and
+  wide, square or tall (as a book's, on narrower cards).
+- **Import**: a CSV file's rows become a database's records. Each column
+  goes to a field of the same name, to a new field of the type its
+  values suggest, or is left out; a day is read month first or day
+  first. A value a field does not take is left empty, and the import
+  says which.
+- Templates of a database's record pages (**Templates**): a page its
+  editors write as its records' pages should start, a text or a board,
+  with the values its new records start with. **Templates → a template**
+  adds a record and opens its page, a copy of the template's; a record
+  with no page may start from one too.
 - A page's description, under its title, written in place by its editors
   (a board, a table and a database no longer show only their kind's
   hint).
 - Agents' tools for all of it: `update_field`, `delete_field` and
-  `add_field` with options, `update_view` and `delete_view`, and
-  `describe_page`; `read_database` gives each view's id, options and
-  query.
+  `add_field` with options (a relation, several people),
+  `update_view` and `delete_view`, `import_records`,
+  `add_record_from_template` and `describe_page`; `read_database` gives
+  each view's id, options and query, and the database's templates.
 
 ### Changed
 
