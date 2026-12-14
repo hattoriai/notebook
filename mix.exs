@@ -86,7 +86,7 @@ defmodule Notebook.MixProject do
       {:kotoba, "~> 0.9"},
       {:hakushi, "~> 0.7"},
       {:masu, "~> 0.10.1"},
-      {:sake, "~> 0.6.1"},
+      {:sake, "~> 0.7.0"},
       {:koyomi, "~> 0.2.1"},
       {:fude, "~> 0.8"},
       {:jumon, "~> 0.2"},
